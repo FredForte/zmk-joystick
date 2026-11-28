@@ -40,10 +40,12 @@ struct analog_axis_hires_channel_config {
 	bool skip_change_comparator;
 	uint16_t calib_cycle;
 	uint8_t deadzone_calib_scale_pctg;
+	uint16_t curve_exp_pct;
 };
 
 struct analog_axis_hires_channel_data {
 	int32_t last_out;
+	float remainder;
 	struct analog_axis_hires_calib_state calib_state;
 };
 
@@ -134,6 +136,75 @@ int analog_axis_hires_calibration_set(const struct device *dev,
 	k_sem_give(&data->cal_lock);
 
 	return 0;
+}
+
+static float analog_axis_hires_apply_curve(float t, uint16_t exp_pct)
+{
+	if (t <= 0.0f) {
+		return 0.0f;
+	}
+	if (t >= 1.0f) {
+		return 1.0f;
+	}
+	if (exp_pct <= 100U) {
+		return t;
+	}
+
+	float t2 = t * t;
+	if (exp_pct <= 200U) {
+		float alpha = (float)(exp_pct - 100U) / 100.0f;
+		return t + alpha * (t2 - t);
+	}
+
+	float t3 = t2 * t;
+	if (exp_pct <= 300U) {
+		float alpha = (float)(exp_pct - 200U) / 100.0f;
+		return t2 + alpha * (t3 - t2);
+	}
+
+	float t4 = t3 * t;
+	if (exp_pct >= 400U) {
+		return t4;
+	}
+	float alpha = (float)(exp_pct - 300U) / 100.0f;
+	return t3 + alpha * (t4 - t3);
+}
+
+static int32_t analog_axis_hires_out_curved(const struct device *dev,
+					    int channel,
+					    int32_t raw_val,
+					    bool *outside_deadzone)
+{
+	const struct analog_axis_hires_config *cfg = dev->config;
+	const struct analog_axis_hires_channel_config *axis_cfg = &cfg->channel_cfg[channel];
+	struct analog_axis_hires_channel_data *axis_data = &cfg->channel_data[channel];
+	struct analog_axis_hires_calibration *cal = &cfg->calibration[channel];
+
+	float in_mid = (float)(cal->in_min + cal->in_max) * 0.5f;
+	float half_in = ((float)(cal->in_max - cal->in_min) * 0.5f) - (float)cal->in_deadzone;
+	float delta = (float)raw_val - in_mid;
+	float abs_delta = (delta < 0.0f) ? -delta : delta;
+	int32_t out_mid = DIV_ROUND_CLOSEST(axis_cfg->out_max + axis_cfg->out_min, 2);
+
+	if (half_in <= 0.0f || abs_delta < (float)cal->in_deadzone) {
+		axis_data->remainder = 0.0f;
+		*outside_deadzone = false;
+		return out_mid;
+	}
+
+	*outside_deadzone = true;
+
+	float sign = (delta < 0.0f) ? -1.0f : 1.0f;
+	float t = (abs_delta - (float)cal->in_deadzone) / half_in;
+	float curved = analog_axis_hires_apply_curve(t, axis_cfg->curve_exp_pct);
+	float half_out = (float)(axis_cfg->out_max - axis_cfg->out_min) * 0.5f;
+
+	/* Accumulate fractional sub-pixel remainder so gentle deflection stays smooth */
+	float acc = (sign * curved * half_out) + axis_data->remainder;
+	int32_t step = (int32_t)acc;
+	axis_data->remainder = acc - (float)step;
+
+	return out_mid + step;
 }
 
 static int32_t analog_axis_hires_out_deadzone(const struct device *dev,
@@ -378,7 +449,10 @@ static void analog_axis_hires_loop(const struct device *dev)
 		// LOG_DBG("ch %d deadzone:%d min:%d max:%d calibrateed:%d",
 		// 	i, cal->in_deadzone, cal->in_min, cal->in_max, calib_state->calib_cnt);
 
-		if (cal->in_deadzone > 0) {
+		bool outside_deadzone = false;
+		if (axis_cfg->curve_exp_pct > 100U) {
+			out = analog_axis_hires_out_curved(dev, i, raw_val, &outside_deadzone);
+		} else if (cal->in_deadzone > 0) {
 			out = analog_axis_hires_out_deadzone(dev, i, raw_val);
 		} else {
 			out = analog_axis_hires_out_linear(dev, i, raw_val);
@@ -409,7 +483,7 @@ static void analog_axis_hires_loop(const struct device *dev)
 				LOG_DBG("%s: ch %d: out: %d (changed) raw: %d", dev->name, i, out, raw_val);
 			}
 		}
-		if (axis_data->last_out != out) {
+		if (axis_data->last_out != out || outside_deadzone) {
 			data->axis_active = true;
 		}
 		axis_data->last_out = out;
@@ -822,6 +896,7 @@ static int analog_axis_hires_pm_action(const struct device *dev,
 		.skip_change_comparator = DT_PROP(node_id, skip_change_comparator), \
 		.calib_cycle = DT_PROP_OR(node_id, in_calib_cycle, 0), \
 		.deadzone_calib_scale_pctg = DT_PROP_OR(node_id, in_deadzone_calib_scale_pctg, 0), \
+		.curve_exp_pct = DT_PROP_OR(node_id, curve_exp_pct, 100), \
 	}
 
 #define ANALOG_AXIS_CHANNEL_CAL_DEF(node_id) \

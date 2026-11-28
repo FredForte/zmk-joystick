@@ -149,3 +149,13 @@ child-binding:
         Percentage of calibration range to use as deadzone.
         Scales the measured min-max range from calibration to set the deadzone.
         Use to filter noise/extreme samples during calibration.
+
+    curve-exp-pct:
+      type: int
+      default: 100
+      description: |
+        Response curve exponent scaled by 100 (100 = linear, 200 = quadratic,
+        250 = quadratic/cubic blend, 300 = cubic, up to 400 = quartic).
+        Values > 100 keep sensitivity low near center and ramp smoothly to
+        full output near maximum deflection, using sub-pixel remainder
+        accumulation for smooth slow-speed precision.

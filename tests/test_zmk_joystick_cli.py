@@ -341,6 +341,8 @@ class TestZmkJoystickCli(unittest.TestCase):
                 "7",
                 "--hires-deadzone",
                 "90",
+                "--hires-curve",
+                "300",
                 "--offline",
                 "--json",
             )
@@ -357,6 +359,7 @@ class TestZmkJoystickCli(unittest.TestCase):
             self.assertIn("channel@0 {", ov_txt)
             self.assertIn("NRF_SAADC_AIN0", ov_txt)
             self.assertIn("in-deadzone = <90>;", ov_txt)
+            self.assertIn("curve-exp-pct = <300>;", ov_txt)
 
             # Validate passes WITHOUT badjeff/zmk-analog-input-driver
             val = run_cli("validate", "--target", str(repo), "--offline", "--json")

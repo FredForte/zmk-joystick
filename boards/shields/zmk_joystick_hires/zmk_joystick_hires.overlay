@@ -79,8 +79,9 @@
             in-max = <3654>;
             in-deadzone = <75>;
             in-calib-cycle = <50>;
-            out-min = <(-19)>;
-            out-max = <19>;
+            curve-exp-pct = <250>;
+            out-min = <(-25)>;
+            out-max = <25>;
             invert-output;
             skip-change-comparator;
             zephyr,axis-type = <INPUT_EV_REL>;
@@ -93,8 +94,9 @@
             in-max = <3654>;
             in-deadzone = <75>;
             in-calib-cycle = <50>;
-            out-min = <(-19)>;
-            out-max = <19>;
+            curve-exp-pct = <250>;
+            out-min = <(-25)>;
+            out-max = <25>;
             invert-output;
             skip-change-comparator;
             zephyr,axis-type = <INPUT_EV_REL>;
