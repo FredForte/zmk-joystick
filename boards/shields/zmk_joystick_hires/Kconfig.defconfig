@@ -4,7 +4,7 @@
 if SHIELD_ZMK_JOYSTICK_HIRES
 
 config ZMK_KEYBOARD_NAME
-    default "ZMK Joystick HiRes"
+    default "ZMK Stick HiRes"
 
 config ZMK_POINTING
     default y
