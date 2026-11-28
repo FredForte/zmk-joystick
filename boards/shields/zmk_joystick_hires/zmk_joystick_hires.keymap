@@ -1,0 +1,37 @@
+/*
+ * Copyright (c) 2025 FredForte
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#include <behaviors.dtsi>
+#include <dt-bindings/zmk/pointing.h>
+
+/ {
+    behaviors {
+        sw_scroll: sw_scroll {
+            compatible = "zmk,behavior-hold-tap";
+            #binding-cells = <2>;
+            flavor = "hold-preferred";
+            tapping-term-ms = <200>;
+            quick-tap-ms = <200>;
+            bindings = <&mo>, <&mkp>;
+        };
+    };
+
+    keymap {
+        compatible = "zmk,keymap";
+
+        default_layer {
+            bindings = <
+                &sw_scroll 1 LCLK
+            >;
+        };
+
+        scroll_layer {
+            bindings = <
+                &trans
+            >;
+        };
+    };
+};

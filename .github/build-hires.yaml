@@ -1,0 +1,4 @@
+# Experimental build matrix using the locally patched analog-axis-hires driver
+include:
+  - board: nice_nano_v2
+    shield: zmk_joystick_hires

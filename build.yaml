@@ -1,5 +1,7 @@
 include:
   - board: nice_nano_v2
     shield: zmk_joystick
+    # Uncomment to test the locally patched analog-axis-hires driver instead:
+    # shield: zmk_joystick_hires
     # Uncomment to enable USB serial logging during joystick calibration:
     # snippet: zmk-usb-logging

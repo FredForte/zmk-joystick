@@ -1,0 +1,9 @@
+file_format: "1"
+id: zmk_joystick_hires
+name: ZMK Joystick (Experimental analog-axis-hires driver)
+type: shield
+url: https://github.com/FredForte/zmk-joystick
+requires: [nice_nano_v2]
+features:
+  - keys
+  - pointer

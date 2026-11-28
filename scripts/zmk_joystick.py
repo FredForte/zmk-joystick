@@ -155,6 +155,7 @@ KNOWN_IN_TREE_SHIELD_PRO_MICRO_PINS: dict[str, dict[str, list[int]]] = {
 
 JOYSTICK_SHIELD_NAMES = {
     "zmk_joystick",
+    "zmk_joystick_hires",
     "zmk_joystick_addon",
     "zmk_joystick_central",
     "zmk_joystick_peripheral",

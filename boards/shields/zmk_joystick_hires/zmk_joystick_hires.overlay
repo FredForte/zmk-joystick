@@ -1,0 +1,118 @@
+/*
+ * Copyright (c) 2025 FredForte
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * Experimental standalone joystick shield using the locally patched
+ * analog-axis-hires driver (16-bit nRF52840 SAADC buffer support,
+ * boot auto-calibration, and dynamic poll downshift for wireless battery life).
+ */
+
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <dt-bindings/zmk/input_transform.h>
+#include <input/processors.dtsi>
+
+/ {
+    chosen {
+        zmk,kscan = &kscan0;
+        zmk,battery = &vbatt_no_os;
+    };
+
+    vbatt_no_os: vbatt_no_os {
+        compatible = "zmk,battery-nrf-vddh-no-os";
+    };
+
+    kscan0: kscan {
+        compatible = "zmk,kscan-gpio-direct";
+        wakeup-source;
+        input-gpios
+            = <&pro_micro 18 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>
+            ;
+    };
+};
+
+&vbatt {
+    status = "disabled";
+};
+
+&adc {
+    status = "okay";
+    #address-cells = <1>;
+    #size-cells = <0>;
+
+    channel@5 {
+        reg = <5>;
+        zephyr,gain = "ADC_GAIN_1_6";
+        zephyr,reference = "ADC_REF_INTERNAL";
+        zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+        zephyr,input-positive = <NRF_SAADC_AIN5>; /* nice!nano v2 pin 029 (P0.29) */
+        zephyr,resolution = <12>;
+    };
+
+    channel@7 {
+        reg = <7>;
+        zephyr,gain = "ADC_GAIN_1_6";
+        zephyr,reference = "ADC_REF_INTERNAL";
+        zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+        zephyr,input-positive = <NRF_SAADC_AIN7>; /* nice!nano v2 pin 031 (P0.31) */
+        zephyr,resolution = <12>;
+    };
+};
+
+/ {
+    anin0: analog_axis_hires_0 {
+        compatible = "analog-axis-hires";
+        status = "okay";
+
+        /*
+         * Dynamic poll downshift:
+         * 10 ms (100 Hz) while active -> 30 ms after 5 s idle -> 100 ms after 10 s more idle.
+         * Automatically upshifts back to 10 ms as soon as the stick moves.
+         */
+        poll-period-downshift-ms = <10 5000 30 10000 100>;
+
+        x_ch: axis-x {
+            io-channels = <&adc 5>;
+            /* 12-bit SAADC at 3.3V (3.6V full scale): ~0..3754, midpoint ~1877.
+             * in-calib-cycle auto-centers [in-min, in-max] on boot around resting value. */
+            in-min = <100>;
+            in-max = <3654>;
+            in-deadzone = <75>;
+            in-calib-cycle = <50>;
+            out-min = <(-19)>;
+            out-max = <19>;
+            invert-output;
+            skip-change-comparator;
+            zephyr,axis-type = <INPUT_EV_REL>;
+            zephyr,axis = <INPUT_REL_X>;
+        };
+
+        y_ch: axis-y {
+            io-channels = <&adc 7>;
+            in-min = <100>;
+            in-max = <3654>;
+            in-deadzone = <75>;
+            in-calib-cycle = <50>;
+            out-min = <(-19)>;
+            out-max = <19>;
+            invert-output;
+            skip-change-comparator;
+            zephyr,axis-type = <INPUT_EV_REL>;
+            zephyr,axis = <INPUT_REL_Y>;
+        };
+    };
+
+    joystick_listener: joystick_listener {
+        compatible = "zmk,input-listener";
+        device = <&anin0>;
+
+        joystick_scroller: scroller {
+            layers = <1>;
+            input-processors
+                = <&zip_xy_to_scroll_mapper>
+                , <&zip_scroll_scaler 1 128>
+                , <&zip_scroll_transform INPUT_TRANSFORM_Y_INVERT>
+                ;
+        };
+    };
+};

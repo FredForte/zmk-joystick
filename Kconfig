@@ -12,3 +12,5 @@ config ZMK_BATTERY_NRF_VDDH_NO_OS
         Enable nRF VDDH battery monitoring driver with SAADC oversampling
         disabled (oversampling = 0) so battery polling can safely share the
         nRF52840 SAADC peripheral with multi-channel analog inputs.
+
+rsource "drivers/input/Kconfig.analog_axis_hires"

@@ -1,0 +1,21 @@
+# Copyright (c) 2025 FredForte
+# SPDX-License-Identifier: MIT
+
+if SHIELD_ZMK_JOYSTICK_HIRES
+
+config ZMK_KEYBOARD_NAME
+    default "ZMK Joystick HiRes"
+
+config ZMK_POINTING
+    default y
+
+config ADC
+    default y
+
+config INPUT
+    default y
+
+config INPUT_ANALOG_AXIS_HIRES
+    default y
+
+endif
