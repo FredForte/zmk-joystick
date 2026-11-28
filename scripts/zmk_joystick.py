@@ -736,12 +736,12 @@ def patch_west_yml_text(text: str, pin_zmk: str | None = None) -> str:
 
 def patch_build_yaml_text(
     text: str,
-    shield_additions: dict[str, str],
+    shield_additions: dict[str, list[str]],
 ) -> str:
     """
     Append add-on shield tokens to matching `shield:` lines in build.yaml.
-    `shield_additions` maps a primary shield token (e.g. 'corne_left') to the
-    add-on shield name to append (e.g. 'zmk_joystick_central').
+    `shield_additions` maps a primary shield token (e.g. 'lily58_left') to the
+    list of add-on shield names to ensure (e.g. ['zmk_joystick_addon', 'zmk_joystick_central']).
     """
     lines = text.splitlines()
     out: list[str] = []
@@ -752,12 +752,13 @@ def patch_build_yaml_text(
             quoted = raw_val.startswith('"') and raw_val.endswith('"')
             val = raw_val.strip('"').strip("'")
             tokens = val.split()
-            for match_primary, addon in shield_additions.items():
+            for match_primary, addons in shield_additions.items():
                 if match_primary in tokens:
-                    # Remove any conflicting joystick add-on shield first
-                    tokens = [t for t in tokens if t not in JOYSTICK_SHIELD_NAMES or t == addon]
-                    if addon not in tokens:
-                        tokens.append(addon)
+                    # Keep non-joystick tokens, then append desired add-ons in order
+                    tokens = [t for t in tokens if t not in JOYSTICK_SHIELD_NAMES]
+                    for addon in addons:
+                        if addon not in tokens:
+                            tokens.append(addon)
             new_val = " ".join(tokens)
             if quoted:
                 new_val = f'"{new_val}"'
@@ -781,6 +782,8 @@ def build_overlay_override_block(
     scroll_layer: int | None,
     scroll_divisor: int,
     invert_scroll_y: bool,
+    listener_label: str = "joystick_listener",
+    split_second_role: str | None = None,
 ) -> str:
     parts: list[str] = [OVERLAY_BEGIN_MARKER]
 
@@ -824,7 +827,7 @@ def build_overlay_override_block(
         proc_body = "\n            , ".join(procs)
         scroller_block = "\n".join(
             [
-                "&joystick_listener {",
+                f"&{listener_label} {{",
                 "    joystick_scroller: scroller {",
                 f"        layers = <{scroll_layer}>;",
                 "        input-processors",
@@ -835,6 +838,38 @@ def build_overlay_override_block(
             ]
         )
         parts.append(scroller_block)
+
+    if split_second_role == "scroll":
+        procs = [
+            "<&zip_xy_to_scroll_mapper>",
+            f"<&zip_scroll_scaler 1 {scroll_divisor}>",
+        ]
+        if invert_scroll_y:
+            procs.append("<&zip_scroll_transform INPUT_TRANSFORM_Y_INVERT>")
+        proc_body = "\n        , ".join(procs)
+        parts.append(
+            "\n".join(
+                [
+                    "/* Dedicated scroll role for the 2nd (peripheral) joystick */",
+                    "&joystick_split_listener {",
+                    "    input-processors",
+                    f"        = {proc_body}",
+                    "        ;",
+                    "};",
+                ]
+            )
+        )
+    elif split_second_role == "precision":
+        parts.append(
+            "\n".join(
+                [
+                    "/* Precision (1/3 speed) pointer role for the 2nd (peripheral) joystick */",
+                    "&joystick_split_listener {",
+                    "    input-processors = <&zip_xy_scaler 1 3>;",
+                    "};",
+                ]
+            )
+        )
 
     parts.append(OVERLAY_END_MARKER)
     return "\n\n".join(parts) + "\n"
@@ -871,6 +906,9 @@ def apply_config(
     peripheral_shield: str | None = None,
     x_adc: int = 5,
     y_adc: int = 7,
+    p_x_adc: int | None = None,
+    p_y_adc: int | None = None,
+    second_role: str = "scroll",
     mv_mid: int = 1650,
     mv_min_max: int = 1600,
     mv_deadzone: int = 60,
@@ -896,10 +934,15 @@ def apply_config(
             "blocking_issues": report.get("blocking_issues", []),
         }
 
+    eff_p_x = x_adc if p_x_adc is None else p_x_adc
+    eff_p_y = y_adc if p_y_adc is None else p_y_adc
+
     if x_adc == y_adc:
         return {"ok": False, "applied": False, "error": "x-adc and y-adc must be different SAADC channels."}
+    if eff_p_x == eff_p_y:
+        return {"ok": False, "applied": False, "error": "p-x-adc and p-y-adc must be different SAADC channels."}
 
-    for label, ch in (("x-adc", x_adc), ("y-adc", y_adc)):
+    for label, ch in (("x-adc", x_adc), ("y-adc", y_adc), ("p-x-adc", eff_p_x), ("p-y-adc", eff_p_y)):
         if ch not in NICE_NANO_V2_USABLE_AINS and not force:
             return {
                 "ok": False,
@@ -914,9 +957,10 @@ def apply_config(
     resolved_mode = mode or report["topology"]["suggested_mode"]
 
     # Determine which shield(s) get patched
-    shield_additions: dict[str, str] = {}
-    joystick_host_target: dict[str, Any] | None = None
+    shield_additions: dict[str, list[str]] = {}
+    joystick_hosts: list[tuple[dict[str, Any], int, int]] = []
     central_target: dict[str, Any] | None = None
+    peripheral_target: dict[str, Any] | None = None
 
     if resolved_mode == "unibody":
         chosen = (
@@ -926,8 +970,8 @@ def apply_config(
         )
         if not chosen:
             return {"ok": False, "applied": False, "error": f"Shield '{central_shield}' not found in build.yaml."}
-        shield_additions[chosen["primary_shield"]] = "zmk_joystick_addon"
-        joystick_host_target = chosen
+        shield_additions[chosen["primary_shield"]] = ["zmk_joystick_addon"]
+        joystick_hosts.append((chosen, x_adc, y_adc))
         central_target = chosen
     elif resolved_mode == "split-central":
         chosen = (
@@ -937,10 +981,10 @@ def apply_config(
         )
         if not chosen:
             return {"ok": False, "applied": False, "error": f"Central shield '{central_shield}' not found in build.yaml."}
-        shield_additions[chosen["primary_shield"]] = "zmk_joystick_addon"
-        joystick_host_target = chosen
+        shield_additions[chosen["primary_shield"]] = ["zmk_joystick_addon"]
+        joystick_hosts.append((chosen, x_adc, y_adc))
         central_target = chosen
-    elif resolved_mode == "split-peripheral":
+    elif resolved_mode in ("split-peripheral", "split-dual"):
         c_tgt = (
             next((t for t in targets if t["primary_shield"] == central_shield), None)
             if central_shield
@@ -960,36 +1004,47 @@ def apply_config(
                     "Pass --central-shield and --peripheral-shield explicitly."
                 ),
             }
-        shield_additions[c_tgt["primary_shield"]] = "zmk_joystick_central"
-        shield_additions[p_tgt["primary_shield"]] = "zmk_joystick_peripheral"
-        joystick_host_target = p_tgt
         central_target = c_tgt
+        peripheral_target = p_tgt
+        if resolved_mode == "split-peripheral":
+            shield_additions[c_tgt["primary_shield"]] = ["zmk_joystick_central"]
+            shield_additions[p_tgt["primary_shield"]] = ["zmk_joystick_peripheral"]
+            joystick_hosts.append((p_tgt, x_adc, y_adc))
+        else:
+            shield_additions[c_tgt["primary_shield"]] = ["zmk_joystick_addon", "zmk_joystick_central"]
+            shield_additions[p_tgt["primary_shield"]] = ["zmk_joystick_peripheral"]
+            joystick_hosts.append((c_tgt, x_adc, y_adc))
+            joystick_hosts.append((p_tgt, eff_p_x, eff_p_y))
     else:
         return {"ok": False, "applied": False, "error": f"Unknown mode: {resolved_mode}"}
 
-    # Pin collision check on the joystick-bearing half
-    colliding = {c["ain"]: c for c in joystick_host_target["colliding_adc_pins"]}
+    # Pin collision check on every joystick-bearing half
     pin_conflicts = []
-    for axis_name, ch in (("x-ch", x_adc), ("y-ch", y_adc)):
-        if ch in colliding:
-            pin_conflicts.append(
-                {
-                    "axis": axis_name,
-                    "ain": ch,
-                    "gpio": colliding[ch]["gpio"],
-                    "claimed_by": colliding[ch]["claimed_by"],
-                }
-            )
+    for host_tgt, hx, hy in joystick_hosts:
+        colliding = {c["ain"]: c for c in host_tgt["colliding_adc_pins"]}
+        for axis_name, ch in (("x-ch", hx), ("y-ch", hy)):
+            if ch in colliding:
+                pin_conflicts.append(
+                    {
+                        "shield": host_tgt["primary_shield"],
+                        "axis": axis_name,
+                        "ain": ch,
+                        "gpio": colliding[ch]["gpio"],
+                        "claimed_by": colliding[ch]["claimed_by"],
+                    }
+                )
     if pin_conflicts and not force:
         return {
             "ok": False,
             "applied": False,
             "error": (
-                f"Selected ADC pin(s) collide with pins already claimed by '{joystick_host_target['primary_shield']}'. "
-                "Free those pins on your keyboard matrix, pick different --x-adc/--y-adc channels, or pass --force."
+                "Selected ADC pin(s) collide with pins already claimed by the target shield(s). "
+                "Free those pins on your keyboard matrix, pick different ADC channels, or pass --force."
             ),
             "pin_conflicts": pin_conflicts,
-            "available_adc_pins": joystick_host_target["available_adc_pins"],
+            "available_adc_pins_by_shield": {
+                h["primary_shield"]: h["available_adc_pins"] for h, _, _ in joystick_hosts
+            },
         }
 
     # Plan all file edits
@@ -1022,87 +1077,105 @@ def apply_config(
     if new_build != old_build:
         planned_edits[build_path] = (old_build, new_build)
 
-    # 4. Optional overlay override(s) for non-default axes/calibration or scroll layer
-    needs_axis_override = any(
-        [
-            x_adc != 5,
-            y_adc != 7,
-            mv_mid != 1650,
-            mv_min_max != 1600,
-            mv_deadzone != 60,
-            scale_multiplier != 1,
-            scale_divisor != 80,
-            not invert_x,
-            not invert_y,
-        ]
-    )
+    # 4. Optional overlay override(s) for non-default axes/calibration, scroll layer, or 2nd stick role
+    def _needs_axis_override(ax: int, ay: int) -> bool:
+        return any(
+            [
+                ax != 5,
+                ay != 7,
+                mv_mid != 1650,
+                mv_min_max != 1600,
+                mv_deadzone != 60,
+                scale_multiplier != 1,
+                scale_divisor != 80,
+                not invert_x,
+                not invert_y,
+            ]
+        )
 
-    if needs_axis_override or scroll_layer is not None:
-        if resolved_mode == "split-peripheral" and needs_axis_override and scroll_layer is not None:
-            # Split peripheral gets axis overrides; central gets scroll layer override
-            p_ov = target / "config" / f"{joystick_host_target['primary_shield']}.overlay"
-            old_p = p_ov.read_text(encoding="utf-8") if p_ov.exists() else ""
-            block_p = build_overlay_override_block(
-                include_axis_overrides=True,
-                x_adc=x_adc,
-                y_adc=y_adc,
-                mv_mid=mv_mid,
-                mv_min_max=mv_min_max,
-                mv_deadzone=mv_deadzone,
-                scale_multiplier=scale_multiplier,
-                scale_divisor=scale_divisor,
-                invert_x=invert_x,
-                invert_y=invert_y,
-                scroll_layer=None,
-                scroll_divisor=scroll_divisor,
-                invert_scroll_y=invert_scroll_y,
-            )
-            new_p = upsert_fenced_block(old_p, block_p)
-            if new_p != old_p:
-                planned_edits[p_ov] = (old_p, new_p)
+    def _plan_overlay(
+        shield_name: str,
+        *,
+        inc_axes: bool,
+        ax: int,
+        ay: int,
+        s_layer: int | None,
+        listener_lbl: str,
+        s_second_role: str | None,
+    ) -> None:
+        if not inc_axes and s_layer is None and s_second_role not in ("scroll", "precision"):
+            return
+        ov_path = target / "config" / f"{shield_name}.overlay"
+        old_ov = ov_path.read_text(encoding="utf-8") if ov_path.exists() else ""
+        block = build_overlay_override_block(
+            include_axis_overrides=inc_axes,
+            x_adc=ax,
+            y_adc=ay,
+            mv_mid=mv_mid,
+            mv_min_max=mv_min_max,
+            mv_deadzone=mv_deadzone,
+            scale_multiplier=scale_multiplier,
+            scale_divisor=scale_divisor,
+            invert_x=invert_x,
+            invert_y=invert_y,
+            scroll_layer=s_layer,
+            scroll_divisor=scroll_divisor,
+            invert_scroll_y=invert_scroll_y,
+            listener_label=listener_lbl,
+            split_second_role=s_second_role,
+        )
+        new_ov = upsert_fenced_block(old_ov, block)
+        if new_ov != old_ov:
+            planned_edits[ov_path] = (old_ov, new_ov)
 
-            c_ov = target / "config" / f"{central_target['primary_shield']}.overlay"
-            old_c = c_ov.read_text(encoding="utf-8") if c_ov.exists() else ""
-            block_c = build_overlay_override_block(
-                include_axis_overrides=False,
-                x_adc=x_adc,
-                y_adc=y_adc,
-                mv_mid=mv_mid,
-                mv_min_max=mv_min_max,
-                mv_deadzone=mv_deadzone,
-                scale_multiplier=scale_multiplier,
-                scale_divisor=scale_divisor,
-                invert_x=invert_x,
-                invert_y=invert_y,
-                scroll_layer=scroll_layer,
-                scroll_divisor=scroll_divisor,
-                invert_scroll_y=invert_scroll_y,
-            )
-            new_c = upsert_fenced_block(old_c, block_c)
-            if new_c != old_c:
-                planned_edits[c_ov] = (old_c, new_c)
-        else:
-            ov_target = central_target if (scroll_layer is not None and not needs_axis_override) else joystick_host_target
-            ov_path = target / "config" / f"{ov_target['primary_shield']}.overlay"
-            old_ov = ov_path.read_text(encoding="utf-8") if ov_path.exists() else ""
-            block = build_overlay_override_block(
-                include_axis_overrides=needs_axis_override,
-                x_adc=x_adc,
-                y_adc=y_adc,
-                mv_mid=mv_mid,
-                mv_min_max=mv_min_max,
-                mv_deadzone=mv_deadzone,
-                scale_multiplier=scale_multiplier,
-                scale_divisor=scale_divisor,
-                invert_x=invert_x,
-                invert_y=invert_y,
-                scroll_layer=scroll_layer,
-                scroll_divisor=scroll_divisor,
-                invert_scroll_y=invert_scroll_y,
-            )
-            new_ov = upsert_fenced_block(old_ov, block)
-            if new_ov != old_ov:
-                planned_edits[ov_path] = (old_ov, new_ov)
+    if resolved_mode in ("unibody", "split-central"):
+        _plan_overlay(
+            central_target["primary_shield"],
+            inc_axes=_needs_axis_override(x_adc, y_adc),
+            ax=x_adc,
+            ay=y_adc,
+            s_layer=scroll_layer,
+            listener_lbl="joystick_listener",
+            s_second_role=None,
+        )
+    elif resolved_mode == "split-peripheral":
+        _plan_overlay(
+            peripheral_target["primary_shield"],
+            inc_axes=_needs_axis_override(x_adc, y_adc),
+            ax=x_adc,
+            ay=y_adc,
+            s_layer=None,
+            listener_lbl="joystick_split_listener",
+            s_second_role=None,
+        )
+        _plan_overlay(
+            central_target["primary_shield"],
+            inc_axes=False,
+            ax=x_adc,
+            ay=y_adc,
+            s_layer=scroll_layer,
+            listener_lbl="joystick_split_listener",
+            s_second_role=None,
+        )
+    elif resolved_mode == "split-dual":
+        _plan_overlay(
+            central_target["primary_shield"],
+            inc_axes=_needs_axis_override(x_adc, y_adc),
+            ax=x_adc,
+            ay=y_adc,
+            s_layer=scroll_layer,
+            listener_lbl="joystick_listener",
+            s_second_role=second_role if second_role in ("scroll", "precision") else None,
+        )
+        _plan_overlay(
+            peripheral_target["primary_shield"],
+            inc_axes=_needs_axis_override(eff_p_x, eff_p_y),
+            ax=eff_p_x,
+            ay=eff_p_y,
+            s_layer=None,
+            listener_lbl="joystick_split_listener",
+            s_second_role=None,
+        )
 
     diffs: dict[str, str] = {}
     changed_files: list[str] = []
@@ -1114,21 +1187,24 @@ def apply_config(
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(new_txt, encoding="utf-8")
 
-    next_steps = [
-        f"Wire VRx to nice!nano v2 {NICE_NANO_PIN_LABELS.get(NRF52840_AIN_TO_GPIO[x_adc], f'AIN{x_adc}')} and VRy to {NICE_NANO_PIN_LABELS.get(NRF52840_AIN_TO_GPIO[y_adc], f'AIN{y_adc}')} (with VCC=3.3V and GND).",
-        "Commit and push to trigger GitHub Actions, then flash the compiled .uf2 firmware.",
-    ]
-    if scroll_layer is not None:
-        next_steps.insert(
-            1,
-            f"Ensure your keymap has a binding to activate layer {scroll_layer} (e.g. `&mo {scroll_layer}`) to toggle scroll mode.",
+    next_steps = []
+    for host_tgt, hx, hy in joystick_hosts:
+        next_steps.append(
+            f"On '{host_tgt['primary_shield']}', wire VRx to nice!nano v2 {NICE_NANO_PIN_LABELS.get(NRF52840_AIN_TO_GPIO[hx], f'AIN{hx}')} "
+            f"and VRy to {NICE_NANO_PIN_LABELS.get(NRF52840_AIN_TO_GPIO[hy], f'AIN{hy}')} (VCC=3.3V, GND=GND)."
         )
+    if scroll_layer is not None:
+        next_steps.append(
+            f"Ensure your keymap has a binding to activate layer {scroll_layer} (e.g. `&mo {scroll_layer}`) to toggle scroll mode."
+        )
+    next_steps.append("Commit and push to trigger GitHub Actions, then flash the compiled .uf2 firmware.")
 
     return {
         "ok": True,
         "dry_run": dry_run,
         "applied": not dry_run,
         "mode": resolved_mode,
+        "second_role": second_role if resolved_mode == "split-dual" else None,
         "shield_additions": shield_additions,
         "changed_files": changed_files,
         "diffs": diffs,
@@ -1282,8 +1358,14 @@ def run_interactive_setup(target: Path, offline: bool = False) -> int:
 
     print()
     default_mode = report["topology"]["suggested_mode"]
-    mode_prompt = f"Install mode [unibody / split-central / split-peripheral] ({default_mode}): "
+    mode_prompt = f"Install mode [unibody / split-central / split-peripheral / split-dual] ({default_mode}): "
     mode = input(mode_prompt).strip() or default_mode
+
+    second_role = "scroll"
+    if mode == "split-dual":
+        second_role = (
+            input("Role for 2nd (peripheral) joystick [scroll / precision / cursor] (scroll): ").strip() or "scroll"
+        )
 
     pin_zmk: str | None = None
     if report["zmk"]["west_yml"].get("zmk_revision") == "main":
@@ -1294,14 +1376,25 @@ def run_interactive_setup(target: Path, offline: bool = False) -> int:
     x_adc = int(input("X-axis SAADC channel [5=P0.29, 7=P0.31, 0=P0.02] (5): ").strip() or "5")
     y_adc = int(input("Y-axis SAADC channel [5=P0.29, 7=P0.31, 0=P0.02] (7): ").strip() or "7")
 
-    scroll_raw = input("Enable scroll mode on a layer? Enter layer number (e.g. 1) or leave blank to skip: ").strip()
-    scroll_layer = int(scroll_raw) if scroll_raw else None
+    p_x_adc: int | None = None
+    p_y_adc: int | None = None
+    if mode == "split-dual":
+        p_x_adc = int(input(f"Peripheral X-axis SAADC channel ({x_adc}): ").strip() or str(x_adc))
+        p_y_adc = int(input(f"Peripheral Y-axis SAADC channel ({y_adc}): ").strip() or str(y_adc))
+
+    scroll_layer: int | None = None
+    if not (mode == "split-dual" and second_role == "scroll"):
+        scroll_raw = input("Enable scroll mode on a layer? Enter layer number (e.g. 1) or leave blank to skip: ").strip()
+        scroll_layer = int(scroll_raw) if scroll_raw else None
 
     preview = apply_config(
         target,
         mode=mode,
         x_adc=x_adc,
         y_adc=y_adc,
+        p_x_adc=p_x_adc,
+        p_y_adc=p_y_adc,
+        second_role=second_role,
         scroll_layer=scroll_layer,
         pin_zmk=pin_zmk,
         dry_run=True,
@@ -1330,6 +1423,9 @@ def run_interactive_setup(target: Path, offline: bool = False) -> int:
             mode=mode,
             x_adc=x_adc,
             y_adc=y_adc,
+            p_x_adc=p_x_adc,
+            p_y_adc=p_y_adc,
+            second_role=second_role,
             scroll_layer=scroll_layer,
             pin_zmk=pin_zmk,
             dry_run=False,
@@ -1368,14 +1464,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_apply.add_argument("--target", type=Path, default=Path("."), help="Path to target ZMK config repo.")
     p_apply.add_argument(
         "--mode",
-        choices=["unibody", "split-central", "split-peripheral"],
+        choices=["unibody", "split-central", "split-peripheral", "split-dual"],
         default=None,
-        help="Install topology (auto-detected if omitted).",
+        help="Install topology (auto-detected if omitted; split-dual puts 1 stick on each split half).",
     )
     p_apply.add_argument("--central-shield", default=None, help="Primary central/unibody shield name in build.yaml.")
     p_apply.add_argument("--peripheral-shield", default=None, help="Primary peripheral shield name in build.yaml.")
     p_apply.add_argument("--x-adc", type=int, default=5, help="SAADC channel for X axis (default: 5 = P0.29).")
     p_apply.add_argument("--y-adc", type=int, default=7, help="SAADC channel for Y axis (default: 7 = P0.31).")
+    p_apply.add_argument(
+        "--p-x-adc",
+        type=int,
+        default=None,
+        help="Peripheral X-axis SAADC channel for split-dual (defaults to --x-adc).",
+    )
+    p_apply.add_argument(
+        "--p-y-adc",
+        type=int,
+        default=None,
+        help="Peripheral Y-axis SAADC channel for split-dual (defaults to --y-adc).",
+    )
+    p_apply.add_argument(
+        "--second-role",
+        choices=["scroll", "precision", "cursor"],
+        default="scroll",
+        help="Role for the 2nd (peripheral) joystick in split-dual mode (default: scroll).",
+    )
     p_apply.add_argument("--mv-mid", type=int, default=1650, help="Resting center voltage in mV (default: 1650).")
     p_apply.add_argument("--mv-min-max", type=int, default=1600, help="Full deflection +/- mV (default: 1600).")
     p_apply.add_argument("--mv-deadzone", type=int, default=60, help="Deadzone radius in mV (default: 60).")
@@ -1429,6 +1543,9 @@ def main(argv: list[str] | None = None) -> int:
             peripheral_shield=args.peripheral_shield,
             x_adc=args.x_adc,
             y_adc=args.y_adc,
+            p_x_adc=args.p_x_adc,
+            p_y_adc=args.p_y_adc,
+            second_role=args.second_role,
             mv_mid=args.mv_mid,
             mv_min_max=args.mv_min_max,
             mv_deadzone=args.mv_deadzone,

@@ -72,7 +72,8 @@ This repo can be imported directly as a ZMK module (`config/west.yml`) and combi
 | Setup | Shield(s) to add in `build.yaml` | Notes |
 | :--- | :--- | :--- |
 | Unibody or split (joystick on central) | `zmk_joystick_addon` on central/unibody | Adds `vbatt_no_os`, `&adc`, `&anin0`, `&joystick_listener` |
-| Split (joystick on peripheral) | `zmk_joystick_peripheral` on peripheral, `zmk_joystick_central` on central | Peripheral forwards events via `zmk,input-split` (`reg = <0>`) to central's `&joystick_listener` |
+| Split (joystick on peripheral) | `zmk_joystick_peripheral` on peripheral, `zmk_joystick_central` on central | Peripheral forwards events via `zmk,input-split` (`reg = <0>`) to central's `&joystick_split_listener` |
+| Split dual (1 joystick per half) | `zmk_joystick_addon zmk_joystick_central` on central, `zmk_joystick_peripheral` on peripheral | Runs both sticks independently (e.g. cursor on central, dedicated scroll or precision cursor on peripheral) |
 
 ### Option 1: Interactive CLI / AI Agent Script
 
@@ -88,7 +89,7 @@ For scripting or coding agents (see [`SKILL.md`](SKILL.md) for the agent workflo
 
 ```bash
 python3 scripts/zmk_joystick.py inspect --target /path/to/zmk-config --json
-python3 scripts/zmk_joystick.py apply --target /path/to/zmk-config --mode split-peripheral --scroll-layer 3 --dry-run --json
+python3 scripts/zmk_joystick.py apply --target /path/to/zmk-config --mode split-dual --second-role scroll --dry-run --json
 python3 scripts/zmk_joystick.py validate --target /path/to/zmk-config --json
 ```
 
@@ -190,6 +191,10 @@ west build -s zmk/app -b nice_nano_v2 -- -DSHIELD=zmk_joystick -DZMK_EXTRA_MODUL
 - **Runaway cursor at rest:** Usually caused by `mv-mid` not matching the resting voltage (e.g. `512` instead of `~1650`) or `mv-deadzone` being too small. Check raw mV over USB serial.
 - **Inverted or swapped axes:** Add/remove `invert;` inside `x-ch`/`y-ch`, or swap `<&adc 5>` and `<&adc 7>`.
 - **High wireless battery drain:** Continuous ADC polling draws more power than a switch matrix. Keep debug logs off outside calibration and lower `sampling-hz` (e.g. `50` or `60`).
+
+## Planned
+
+- **Seeed XIAO nRF52840 (`xiao_ble`) support:** `nice!nano v2` only breaks out 3 SAADC channels, so two 2-axis sticks on one controller require either a split setup (`split-dual`) or a board with 4+ analog pins. `xiao_ble` exposes 6 SAADC channels (`A0`..`A5`) and will be added once tested on physical hardware.
 
 ## Credits & License
 

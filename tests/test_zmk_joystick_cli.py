@@ -206,9 +206,83 @@ class TestZmkJoystickCli(unittest.TestCase):
             build_txt = (repo / "build.yaml").read_text()
             self.assertIn("lily58_left zmk_joystick_central", build_txt)
             self.assertIn("lily58_right zmk_joystick_peripheral", build_txt)
-            # Axis override on peripheral, scroll layer override on central!
+            # Axis override on peripheral, scroll layer override on central (&joystick_split_listener)!
             self.assertIn("scale-divisor = <100>;", (repo / "config" / "lily58_right.overlay").read_text())
-            self.assertIn("layers = <3>;", (repo / "config" / "lily58_left.overlay").read_text())
+            central_ov = (repo / "config" / "lily58_left.overlay").read_text()
+            self.assertIn("&joystick_split_listener {", central_ov)
+            self.assertIn("layers = <3>;", central_ov)
+
+            val = run_cli("validate", "--target", str(repo), "--offline", "--json")
+            self.assertEqual(val.returncode, 0, val.stdout + val.stderr)
+            self.assertTrue(json.loads(val.stdout)["ok"])
+
+    def test_split_dual_joysticks_cursor_and_dedicated_scroll(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = create_mock_repo(
+                Path(tmp),
+                build_yaml=(
+                    "include:\n"
+                    "  - board: nice_nano_v2\n"
+                    "    shield: lily58_left\n"
+                    "  - board: nice_nano_v2\n"
+                    "    shield: lily58_right\n"
+                ),
+            )
+            # Apply split-dual: central = cursor, peripheral = dedicated scroll stick
+            app = run_cli(
+                "apply",
+                "--target",
+                str(repo),
+                "--mode",
+                "split-dual",
+                "--second-role",
+                "scroll",
+                "--offline",
+                "--json",
+            )
+            self.assertEqual(app.returncode, 0, app.stdout + app.stderr)
+            app_data = json.loads(app.stdout)
+            self.assertEqual(app_data["mode"], "split-dual")
+            self.assertEqual(app_data["second_role"], "scroll")
+
+            build_txt = (repo / "build.yaml").read_text()
+            self.assertIn("lily58_left zmk_joystick_addon zmk_joystick_central", build_txt)
+            self.assertIn("lily58_right zmk_joystick_peripheral", build_txt)
+
+            central_ov = (repo / "config" / "lily58_left.overlay").read_text()
+            self.assertIn("&joystick_split_listener {", central_ov)
+            self.assertIn("&zip_xy_to_scroll_mapper", central_ov)
+            self.assertIn("&zip_scroll_scaler 1 128", central_ov)
+
+            # Re-running is idempotent
+            app2 = run_cli(
+                "apply",
+                "--target",
+                str(repo),
+                "--mode",
+                "split-dual",
+                "--second-role",
+                "scroll",
+                "--offline",
+                "--json",
+            )
+            self.assertEqual(app2.returncode, 0)
+            self.assertEqual(json.loads(app2.stdout)["changed_files"], [])
+
+            # Switching 2nd stick role to precision updates cleanly
+            app3 = run_cli(
+                "apply",
+                "--target",
+                str(repo),
+                "--mode",
+                "split-dual",
+                "--second-role",
+                "precision",
+                "--offline",
+                "--json",
+            )
+            self.assertEqual(app3.returncode, 0)
+            self.assertIn("&zip_xy_scaler 1 3", (repo / "config" / "lily58_left.overlay").read_text())
 
             val = run_cli("validate", "--target", str(repo), "--offline", "--json")
             self.assertEqual(val.returncode, 0, val.stdout + val.stderr)

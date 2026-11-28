@@ -6,9 +6,9 @@
  * Split-keyboard central receiver shield for a joystick physically wired to
  * the peripheral half (paired with zmk_joystick_peripheral).
  *
- * Receives input events via zmk,input-split (reg = <0>) and routes them into
- * &joystick_listener so layer-based input processors (such as scroll mode)
- * run on the central half.
+ * Uses a dedicated &joystick_split_listener node so it can also be stacked
+ * alongside zmk_joystick_addon on the central half for dual-joystick splits
+ * (one stick per half) with zero Devicetree node collision.
  */
 
 #include <zephyr/dt-bindings/input/input-event-codes.h>
@@ -26,7 +26,7 @@
         };
     };
 
-    joystick_listener: joystick_listener {
+    joystick_split_listener: joystick_split_listener {
         compatible = "zmk,input-listener";
         device = <&joystick_split>;
     };
