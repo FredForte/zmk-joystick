@@ -313,6 +313,89 @@ class TestZmkJoystickCli(unittest.TestCase):
             self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
             self.assertIn("io-channels = <&adc 0>;", (repo / "config" / "custom_pad.overlay").read_text())
 
+    def test_hires_driver_unibody_single_module_and_ain0_channel(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = create_mock_repo(
+                Path(tmp),
+                build_yaml="include:\n  - board: nice_nano_v2\n    shield: custom_pad\n",
+                overlays={
+                    "boards/shields/custom_pad/custom_pad.overlay": """
+/ {
+    kscan0: kscan {
+        row-gpios = <&pro_micro 20 GPIO_ACTIVE_HIGH>; /* P0.29 / AIN5 claimed */
+        col-gpios = <&pro_micro 10 GPIO_ACTIVE_HIGH>;
+    };
+};
+"""
+                },
+            )
+            res = run_cli(
+                "apply",
+                "--target",
+                str(repo),
+                "--driver",
+                "hires",
+                "--x-adc",
+                "0",
+                "--y-adc",
+                "7",
+                "--hires-deadzone",
+                "90",
+                "--offline",
+                "--json",
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            data = json.loads(res.stdout)
+            self.assertEqual(data["driver"], "hires")
+            self.assertIn("custom_pad zmk_joystick_hires_addon", (repo / "build.yaml").read_text())
+            # Single-module west.yml: includes zmk-joystick, does NOT add badjeff
+            west_txt = (repo / "config" / "west.yml").read_text()
+            self.assertIn("zmk-joystick", west_txt)
+            self.assertNotIn("zmk-analog-input-driver", west_txt)
+            # Overlay emits channel@0 node and hires properties
+            ov_txt = (repo / "config" / "custom_pad.overlay").read_text()
+            self.assertIn("channel@0 {", ov_txt)
+            self.assertIn("NRF_SAADC_AIN0", ov_txt)
+            self.assertIn("in-deadzone = <90>;", ov_txt)
+
+            # Validate passes WITHOUT badjeff/zmk-analog-input-driver
+            val = run_cli("validate", "--target", str(repo), "--offline", "--json")
+            self.assertEqual(val.returncode, 0, val.stdout + val.stderr)
+            self.assertTrue(json.loads(val.stdout)["ok"])
+
+    def test_hires_driver_split_dual(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = create_mock_repo(
+                Path(tmp),
+                build_yaml=(
+                    "include:\n"
+                    "  - board: nice_nano_v2\n"
+                    "    shield: lily58_left\n"
+                    "  - board: nice_nano_v2\n"
+                    "    shield: lily58_right\n"
+                ),
+            )
+            res = run_cli(
+                "apply",
+                "--target",
+                str(repo),
+                "--driver",
+                "hires",
+                "--mode",
+                "split-dual",
+                "--second-role",
+                "scroll",
+                "--offline",
+                "--json",
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            build_txt = (repo / "build.yaml").read_text()
+            self.assertIn("lily58_left zmk_joystick_hires_addon zmk_joystick_central", build_txt)
+            self.assertIn("lily58_right zmk_joystick_hires_peripheral", build_txt)
+            val = run_cli("validate", "--target", str(repo), "--offline", "--json")
+            self.assertEqual(val.returncode, 0, val.stdout + val.stderr)
+            self.assertTrue(json.loads(val.stdout)["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

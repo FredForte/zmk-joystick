@@ -1,0 +1,95 @@
+/*
+ * Copyright (c) 2025 FredForte
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * Split-keyboard peripheral sensor shield using the bundled analog-axis-hires
+ * driver (paired with zmk_joystick_central on the central half).
+ */
+
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
+/ {
+    chosen {
+        zmk,battery = &vbatt_no_os;
+    };
+
+    vbatt_no_os: vbatt_no_os {
+        compatible = "zmk,battery-nrf-vddh-no-os";
+    };
+};
+
+&vbatt {
+    status = "disabled";
+};
+
+&adc {
+    status = "okay";
+    #address-cells = <1>;
+    #size-cells = <0>;
+
+    channel@5 {
+        reg = <5>;
+        zephyr,gain = "ADC_GAIN_1_6";
+        zephyr,reference = "ADC_REF_INTERNAL";
+        zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+        zephyr,input-positive = <NRF_SAADC_AIN5>; /* nice!nano v2 pin 029 (P0.29) */
+        zephyr,resolution = <12>;
+    };
+
+    channel@7 {
+        reg = <7>;
+        zephyr,gain = "ADC_GAIN_1_6";
+        zephyr,reference = "ADC_REF_INTERNAL";
+        zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+        zephyr,input-positive = <NRF_SAADC_AIN7>; /* nice!nano v2 pin 031 (P0.31) */
+        zephyr,resolution = <12>;
+    };
+};
+
+/ {
+    anin0: analog_axis_hires_0 {
+        compatible = "analog-axis-hires";
+        status = "okay";
+        poll-period-downshift-ms = <10 5000 30 10000 100>;
+
+        x_ch: axis-x {
+            io-channels = <&adc 5>;
+            in-min = <100>;
+            in-max = <3654>;
+            in-deadzone = <75>;
+            in-calib-cycle = <50>;
+            out-min = <(-19)>;
+            out-max = <19>;
+            invert-output;
+            skip-change-comparator;
+            zephyr,axis-type = <INPUT_EV_REL>;
+            zephyr,axis = <INPUT_REL_X>;
+        };
+
+        y_ch: axis-y {
+            io-channels = <&adc 7>;
+            in-min = <100>;
+            in-max = <3654>;
+            in-deadzone = <75>;
+            in-calib-cycle = <50>;
+            out-min = <(-19)>;
+            out-max = <19>;
+            invert-output;
+            skip-change-comparator;
+            zephyr,axis-type = <INPUT_EV_REL>;
+            zephyr,axis = <INPUT_REL_Y>;
+        };
+    };
+
+    split_inputs {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        joystick_split: joystick_split@0 {
+            compatible = "zmk,input-split";
+            reg = <0>;
+            device = <&anin0>;
+        };
+    };
+};

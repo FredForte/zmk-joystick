@@ -7,13 +7,22 @@ description: Inspect, install, and validate 2-axis analog joystick support (unib
 
 Use this skill whenever a user wants to add a 2-axis analog joystick (thumbstick) to an existing ZMK Firmware configuration repository (unibody or split keyboard) using [`FredForte/zmk-joystick`](https://github.com/FredForte/zmk-joystick).
 
+## Choosing a Driver (`--driver hires` vs `--driver analog-input`)
+
+Always present both driver options to the user before running `apply` (they are also returned in `inspect --json` under `driver_options`):
+
+| Driver (`--driver`) | Best For | Key Differences |
+| :--- | :--- | :--- |
+| **`hires`** *(recommended for wireless)* | Wireless / battery builds & easiest first setup | Bundled right inside `FredForte/zmk-joystick` (patched for 16-bit nRF52840 SAADC + signed `invert-output`). Adds **boot auto-calibration** (`in-calib-cycle`), **dynamic poll downshift** (`10 ms -> 30 ms -> 100 ms`), optional GPIO power gating, and **no external `badjeff` remote** in `west.yml`. |
+| **`analog-input`** | Wired/USB builds or explicit millivolt tuning | Uses external `badjeff/zmk-analog-input-driver`. Simple millivolt parameters (`mv-mid`, `mv-min-max`, `mv-deadzone`, `scale-divisor`) with minimal DTS, but polls at a constant rate (`100 Hz`) and requires manual center calibration. |
+
 ## What This Module Provides
 
 - **Composable Add-On Shields** (no `kscan` or `keymap` conflicts):
-  - `zmk_joystick_addon`: for unibody keyboards or the **central half** of a split keyboard (`&joystick_listener`).
-  - `zmk_joystick_peripheral` + `zmk_joystick_central`: for a **split keyboard** where the joystick is physically wired to the **peripheral half** (uses `zmk,input-split` → `&joystick_split_listener`).
-  - **Dual-joystick split (`--mode split-dual`)**: stack `zmk_joystick_addon zmk_joystick_central` on central and `zmk_joystick_peripheral` on peripheral for 1 stick per half (e.g., cursor on central + dedicated scroll or 1/3-speed precision pointer on peripheral via `--second-role scroll|precision|cursor`).
-  - `zmk_joystick`: standalone reference shield with `SW` tap-click / hold-scroll behavior.
+  - **Unibody / Split Central:** `zmk_joystick_hires_addon` (`--driver hires`) or `zmk_joystick_addon` (`--driver analog-input`) → `&joystick_listener`.
+  - **Split Peripheral:** `zmk_joystick_hires_peripheral` or `zmk_joystick_peripheral` on peripheral + shared `zmk_joystick_central` on central (`zmk,input-split` → `&joystick_split_listener`).
+  - **Dual-joystick split (`--mode split-dual`):** stack the central add-on + `zmk_joystick_central` on central and the peripheral shield on peripheral for 1 stick per half (`--second-role scroll|precision|cursor`).
+  - **Standalone shields:** `zmk_joystick` (`analog-input`) and `zmk_joystick_hires` (`hires`), both with `SW` tap-click / hold-scroll behavior.
 - **Zero-Fork 1-Minute SAADC Fix (`zmk,battery-nrf-vddh-no-os`)**: Replaces ZMK's stock `nice!nano v2` `vbatt` sensor (`oversampling = 4`) with an oversampling-free VDDH driver on SAADC slot 1 (`AIN1`) so the joystick never freezes at 60 seconds and Bluetooth battery % reporting stays enabled.
 - **Optional Layer-Based Scroll Mode**: Uses ZMK Input Processors (`&zip_xy_to_scroll_mapper`, `&zip_scroll_scaler 1 128`, `&zip_scroll_transform INPUT_TRANSFORM_Y_INVERT`) on any chosen layer.
 - **Dual-Mode Zero-Dependency CLI** (`scripts/zmk_joystick.py`): Python 3 stdlib only.
@@ -90,10 +99,12 @@ python3 scripts/zmk_joystick.py apply \
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
+| `--driver` | `analog-input` | `hires` (bundled, auto-calib + poll downshift, single `west.yml` module) or `analog-input` (`badjeff/zmk-analog-input-driver`) |
 | `--mode` | auto | `unibody`, `split-central`, `split-peripheral`, or `split-dual` |
 | `--second-role` | `scroll` | 2nd (peripheral) stick role in `split-dual`: `scroll`, `precision` (1/3 speed), or `cursor` |
 | `--x-adc`, `--y-adc` | `5`, `7` | SAADC channels for primary joystick (`5`=P0.29, `7`=P0.31, `0`=P0.02) |
 | `--p-x-adc`, `--p-y-adc` | `--x-adc`, `--y-adc` | Independent peripheral SAADC channels in `split-dual` mode |
+| `--hires-deadzone`, `--hires-out-max`, `--hires-calib-cycle` | `75`, `19`, `50` | Tuning flags when `--driver hires` is selected |
 | `--central-shield`, `--peripheral-shield` | auto | Explicit shield names from `build.yaml` |
 | `--scroll-layer` / `--scroll-divisor` | none / `128` | Optional layer-triggered scroll mode on primary listener |
 | `--pin-zmk` | none | Pin ZMK revision in `config/west.yml` and `.github/workflows/build.yml` (e.g. `v0.3`) |
@@ -119,5 +130,6 @@ Confirm `"ok": true` and `"errors": []`. If `--scroll-layer <N>` was enabled, re
 
 - **Never** set `mv-mid = <512>` on a 3.3V `nice!nano v2`: `zmk-analog-input-driver` operates in **millivolts** (`0`–`3300 mV`), so centered sticks rest around `1650 mV` with `mv-min-max = <1600>`, `mv-deadzone = <60>`, and `scale-divisor = <80>`.
 - **Never** wire an analog axis to Pro Micro `A0` (`115` / `P1.15`) or `A6`–`A10` on `nice!nano v2`: those pins are digital-only on nRF52840.
-- **Do not** recommend `badjeff/analog-axis-hires-input-zephyr-module` for nRF52840's 12-bit internal SAADC (it allocates 32-bit `int32_t` buffers intended for 24-bit external ADCs).
+- **Do not** import *unpatched* upstream `badjeff/analog-axis-hires-input-zephyr-module` for nRF52840's 12-bit internal SAADC (upstream allocates 32-bit `int32_t` buffers for 24-bit external ADCs). Always use `--driver hires`, which uses the 16-bit-patched version bundled in this repo.
+- When flashing `--driver hires`, remind the user to leave the thumbstick untouched for ~0.5 s right after boot so `in-calib-cycle` auto-calibrates the center.
 - For scroll mode on macOS/Windows/Linux, start at `&zip_scroll_scaler 1 128` (smaller divisors like `1 16` scroll far too fast at `100 Hz`).

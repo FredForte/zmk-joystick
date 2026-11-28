@@ -153,12 +153,47 @@ KNOWN_IN_TREE_SHIELD_PRO_MICRO_PINS: dict[str, dict[str, list[int]]] = {
     },
 }
 
-JOYSTICK_SHIELD_NAMES = {
+ANALOG_INPUT_SHIELD_NAMES = {
     "zmk_joystick",
-    "zmk_joystick_hires",
     "zmk_joystick_addon",
-    "zmk_joystick_central",
     "zmk_joystick_peripheral",
+}
+
+HIRES_SHIELD_NAMES = {
+    "zmk_joystick_hires",
+    "zmk_joystick_hires_addon",
+    "zmk_joystick_hires_peripheral",
+}
+
+PERIPHERAL_SHIELD_NAMES = {
+    "zmk_joystick_peripheral",
+    "zmk_joystick_hires_peripheral",
+}
+
+JOYSTICK_SHIELD_NAMES = ANALOG_INPUT_SHIELD_NAMES | HIRES_SHIELD_NAMES | {"zmk_joystick_central"}
+
+DRIVER_OPTIONS: dict[str, dict[str, Any]] = {
+    "hires": {
+        "name": "hires (bundled analog-axis-hires, patched for 16-bit nRF52840 SAADC)",
+        "recommended_for": "Wireless / battery-powered builds and easiest out-of-box setup",
+        "west_dependencies": ["FredForte/zmk-joystick"],
+        "features": [
+            "Boot auto-calibration (no manual mv-mid measurement)",
+            "Dynamic poll downshift (10 ms -> 30 ms -> 100 ms) for lower wireless battery draw",
+            "Optional GPIO power gating (poll-period-en-gpios / avdd-gpios)",
+            "Single-module west.yml install (no external badjeff remote required)",
+        ],
+    },
+    "analog-input": {
+        "name": "analog-input (badjeff/zmk-analog-input-driver)",
+        "recommended_for": "Wired/USB setups or users who prefer explicit millivolt calibration",
+        "west_dependencies": ["badjeff/zmk-analog-input-driver", "FredForte/zmk-joystick"],
+        "features": [
+            "Simple millivolt-based tuning (mv-mid, mv-min-max, mv-deadzone, scale-divisor)",
+            "Minimal devicetree (no explicit &adc channel child nodes needed)",
+            "Constant polling rate (higher wireless battery draw)",
+        ],
+    },
 }
 
 OVERLAY_BEGIN_MARKER = "/* BEGIN zmk-joystick */"
@@ -557,11 +592,14 @@ def inspect_repo(target: Path, offline: bool = False) -> dict[str, Any]:
         )
         recommended_actions.append("Pin ZMK to v0.3 in config/west.yml and .github/workflows/build.yml (--pin-zmk v0.3).")
 
-    if not west_info["has_analog_input_driver"]:
-        recommended_actions.append("Add badjeff/zmk-analog-input-driver to config/west.yml.")
     is_self_module = (target / "boards" / "shields" / "zmk_joystick_addon").is_dir()
     if not west_info["has_zmk_joystick"] and not is_self_module:
         recommended_actions.append("Add FredForte/zmk-joystick to config/west.yml.")
+    if not west_info["has_analog_input_driver"] and not is_self_module:
+        recommended_actions.append(
+            "Choose a driver: --driver hires (self-contained, auto-calibration + poll downshift) "
+            "or --driver analog-input (also adds badjeff/zmk-analog-input-driver)."
+        )
 
     analyzed_targets: list[dict[str, Any]] = []
     left_targets: list[str] = []
@@ -656,6 +694,7 @@ def inspect_repo(target: Path, offline: bool = False) -> dict[str, Any]:
             "suggested_mode": suggested_mode,
         },
         "targets": analyzed_targets,
+        "driver_options": DRIVER_OPTIONS,
         "blocking_issues": blocking_issues,
         "warnings": warnings,
         "recommended_actions": recommended_actions,
@@ -667,8 +706,12 @@ def inspect_repo(target: Path, offline: bool = False) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def patch_west_yml_text(text: str, pin_zmk: str | None = None) -> str:
-    """Idempotently ensure badjeff & fredforte remotes + projects exist in west.yml."""
+def patch_west_yml_text(
+    text: str,
+    pin_zmk: str | None = None,
+    include_analog_input_driver: bool = True,
+) -> str:
+    """Idempotently ensure required remotes + projects exist in west.yml."""
     lines = text.splitlines()
 
     if pin_zmk:
@@ -690,7 +733,7 @@ def patch_west_yml_text(text: str, pin_zmk: str | None = None) -> str:
 
     # Remotes to ensure
     remotes_to_add: list[tuple[str, str]] = []
-    if not re.search(r"name:\s*badjeff\b", joined):
+    if include_analog_input_driver and not re.search(r"name:\s*badjeff\b", joined):
         remotes_to_add.append(("badjeff", "https://github.com/badjeff"))
     if not re.search(r"name:\s*fredforte\b", joined):
         remotes_to_add.append(("fredforte", "https://github.com/FredForte"))
@@ -709,7 +752,7 @@ def patch_west_yml_text(text: str, pin_zmk: str | None = None) -> str:
 
     joined = "\n".join(lines)
     projects_to_add: list[tuple[str, str, str]] = []
-    if not re.search(r"name:\s*zmk-analog-input-driver\b", joined):
+    if include_analog_input_driver and not re.search(r"name:\s*zmk-analog-input-driver\b", joined):
         projects_to_add.append(("zmk-analog-input-driver", "badjeff", "main"))
     if not re.search(r"name:\s*zmk-joystick\b", joined):
         projects_to_add.append(("zmk-joystick", "fredforte", "main"))
@@ -770,6 +813,7 @@ def patch_build_yaml_text(
 
 def build_overlay_override_block(
     *,
+    driver: str = "analog-input",
     include_axis_overrides: bool,
     x_adc: int,
     y_adc: int,
@@ -778,6 +822,9 @@ def build_overlay_override_block(
     mv_deadzone: int,
     scale_multiplier: int,
     scale_divisor: int,
+    hires_deadzone: int = 75,
+    hires_out_max: int = 19,
+    hires_calib_cycle: int = 50,
     invert_x: bool,
     invert_y: bool,
     scroll_layer: int | None,
@@ -789,34 +836,82 @@ def build_overlay_override_block(
     parts: list[str] = [OVERLAY_BEGIN_MARKER]
 
     if include_axis_overrides:
-        x_lines = [
-            "&x_ch {",
-            f"    io-channels = <&adc {x_adc}>;",
-            f"    mv-mid = <{mv_mid}>;",
-            f"    mv-min-max = <{mv_min_max}>;",
-            f"    mv-deadzone = <{mv_deadzone}>;",
-            f"    scale-multiplier = <{scale_multiplier}>;",
-            f"    scale-divisor = <{scale_divisor}>;",
-        ]
-        if not invert_x:
-            x_lines.append("    /delete-property/ invert;")
-        x_lines.append("};")
+        if driver == "hires":
+            extra_adc_channels = [ch for ch in (x_adc, y_adc) if ch not in (5, 7)]
+            if extra_adc_channels:
+                ch_blocks = []
+                for ch in sorted(set(extra_adc_channels)):
+                    ch_blocks.append(
+                        "\n".join(
+                            [
+                                f"    channel@{ch} {{",
+                                f"        reg = <{ch}>;",
+                                '        zephyr,gain = "ADC_GAIN_1_6";',
+                                '        zephyr,reference = "ADC_REF_INTERNAL";',
+                                "        zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;",
+                                f"        zephyr,input-positive = <NRF_SAADC_AIN{ch}>;",
+                                "        zephyr,resolution = <12>;",
+                                "    };",
+                            ]
+                        )
+                    )
+                parts.append("&adc {\n" + "\n\n".join(ch_blocks) + "\n};")
 
-        y_lines = [
-            "&y_ch {",
-            f"    io-channels = <&adc {y_adc}>;",
-            f"    mv-mid = <{mv_mid}>;",
-            f"    mv-min-max = <{mv_min_max}>;",
-            f"    mv-deadzone = <{mv_deadzone}>;",
-            f"    scale-multiplier = <{scale_multiplier}>;",
-            f"    scale-divisor = <{scale_divisor}>;",
-        ]
-        if not invert_y:
-            y_lines.append("    /delete-property/ invert;")
-        y_lines.append("};")
+            x_lines = [
+                "&x_ch {",
+                f"    io-channels = <&adc {x_adc}>;",
+                f"    in-deadzone = <{hires_deadzone}>;",
+                f"    in-calib-cycle = <{hires_calib_cycle}>;",
+                f"    out-min = <(-{hires_out_max})>;",
+                f"    out-max = <{hires_out_max}>;",
+            ]
+            if not invert_x:
+                x_lines.append("    /delete-property/ invert-output;")
+            x_lines.append("};")
 
-        parts.append("\n".join(x_lines))
-        parts.append("\n".join(y_lines))
+            y_lines = [
+                "&y_ch {",
+                f"    io-channels = <&adc {y_adc}>;",
+                f"    in-deadzone = <{hires_deadzone}>;",
+                f"    in-calib-cycle = <{hires_calib_cycle}>;",
+                f"    out-min = <(-{hires_out_max})>;",
+                f"    out-max = <{hires_out_max}>;",
+            ]
+            if not invert_y:
+                y_lines.append("    /delete-property/ invert-output;")
+            y_lines.append("};")
+
+            parts.append("\n".join(x_lines))
+            parts.append("\n".join(y_lines))
+        else:
+            x_lines = [
+                "&x_ch {",
+                f"    io-channels = <&adc {x_adc}>;",
+                f"    mv-mid = <{mv_mid}>;",
+                f"    mv-min-max = <{mv_min_max}>;",
+                f"    mv-deadzone = <{mv_deadzone}>;",
+                f"    scale-multiplier = <{scale_multiplier}>;",
+                f"    scale-divisor = <{scale_divisor}>;",
+            ]
+            if not invert_x:
+                x_lines.append("    /delete-property/ invert;")
+            x_lines.append("};")
+
+            y_lines = [
+                "&y_ch {",
+                f"    io-channels = <&adc {y_adc}>;",
+                f"    mv-mid = <{mv_mid}>;",
+                f"    mv-min-max = <{mv_min_max}>;",
+                f"    mv-deadzone = <{mv_deadzone}>;",
+                f"    scale-multiplier = <{scale_multiplier}>;",
+                f"    scale-divisor = <{scale_divisor}>;",
+            ]
+            if not invert_y:
+                y_lines.append("    /delete-property/ invert;")
+            y_lines.append("};")
+
+            parts.append("\n".join(x_lines))
+            parts.append("\n".join(y_lines))
 
     if scroll_layer is not None:
         procs = [
@@ -902,6 +997,7 @@ def make_unified_diff(old: str, new: str, relpath: str) -> str:
 def apply_config(
     target: Path,
     *,
+    driver: str = "analog-input",
     mode: str | None = None,
     central_shield: str | None = None,
     peripheral_shield: str | None = None,
@@ -915,6 +1011,9 @@ def apply_config(
     mv_deadzone: int = 60,
     scale_multiplier: int = 1,
     scale_divisor: int = 80,
+    hires_deadzone: int = 75,
+    hires_out_max: int = 19,
+    hires_calib_cycle: int = 50,
     invert_x: bool = True,
     invert_y: bool = True,
     scroll_layer: int | None = None,
@@ -925,6 +1024,12 @@ def apply_config(
     force: bool = False,
     offline: bool = False,
 ) -> dict[str, Any]:
+    if driver not in ("analog-input", "hires"):
+        return {"ok": False, "applied": False, "error": f"Unknown driver: {driver}"}
+
+    addon_shield = "zmk_joystick_hires_addon" if driver == "hires" else "zmk_joystick_addon"
+    periph_shield = "zmk_joystick_hires_peripheral" if driver == "hires" else "zmk_joystick_peripheral"
+
     target = target.resolve()
     report = inspect_repo(target, offline=offline)
     if not report.get("ok") and not force:
@@ -971,7 +1076,7 @@ def apply_config(
         )
         if not chosen:
             return {"ok": False, "applied": False, "error": f"Shield '{central_shield}' not found in build.yaml."}
-        shield_additions[chosen["primary_shield"]] = ["zmk_joystick_addon"]
+        shield_additions[chosen["primary_shield"]] = [addon_shield]
         joystick_hosts.append((chosen, x_adc, y_adc))
         central_target = chosen
     elif resolved_mode == "split-central":
@@ -982,7 +1087,7 @@ def apply_config(
         )
         if not chosen:
             return {"ok": False, "applied": False, "error": f"Central shield '{central_shield}' not found in build.yaml."}
-        shield_additions[chosen["primary_shield"]] = ["zmk_joystick_addon"]
+        shield_additions[chosen["primary_shield"]] = [addon_shield]
         joystick_hosts.append((chosen, x_adc, y_adc))
         central_target = chosen
     elif resolved_mode in ("split-peripheral", "split-dual"):
@@ -1009,11 +1114,11 @@ def apply_config(
         peripheral_target = p_tgt
         if resolved_mode == "split-peripheral":
             shield_additions[c_tgt["primary_shield"]] = ["zmk_joystick_central"]
-            shield_additions[p_tgt["primary_shield"]] = ["zmk_joystick_peripheral"]
+            shield_additions[p_tgt["primary_shield"]] = [periph_shield]
             joystick_hosts.append((p_tgt, x_adc, y_adc))
         else:
-            shield_additions[c_tgt["primary_shield"]] = ["zmk_joystick_addon", "zmk_joystick_central"]
-            shield_additions[p_tgt["primary_shield"]] = ["zmk_joystick_peripheral"]
+            shield_additions[c_tgt["primary_shield"]] = [addon_shield, "zmk_joystick_central"]
+            shield_additions[p_tgt["primary_shield"]] = [periph_shield]
             joystick_hosts.append((c_tgt, x_adc, y_adc))
             joystick_hosts.append((p_tgt, eff_p_x, eff_p_y))
     else:
@@ -1054,7 +1159,11 @@ def apply_config(
     # 1. config/west.yml
     west_path = target / "config" / "west.yml"
     old_west = west_path.read_text(encoding="utf-8")
-    new_west = patch_west_yml_text(old_west, pin_zmk=pin_zmk)
+    new_west = patch_west_yml_text(
+        old_west,
+        pin_zmk=pin_zmk,
+        include_analog_input_driver=(driver == "analog-input"),
+    )
     if new_west != old_west:
         planned_edits[west_path] = (old_west, new_west)
 
@@ -1080,6 +1189,18 @@ def apply_config(
 
     # 4. Optional overlay override(s) for non-default axes/calibration, scroll layer, or 2nd stick role
     def _needs_axis_override(ax: int, ay: int) -> bool:
+        if driver == "hires":
+            return any(
+                [
+                    ax != 5,
+                    ay != 7,
+                    hires_deadzone != 75,
+                    hires_out_max != 19,
+                    hires_calib_cycle != 50,
+                    not invert_x,
+                    not invert_y,
+                ]
+            )
         return any(
             [
                 ax != 5,
@@ -1109,6 +1230,7 @@ def apply_config(
         ov_path = target / "config" / f"{shield_name}.overlay"
         old_ov = ov_path.read_text(encoding="utf-8") if ov_path.exists() else ""
         block = build_overlay_override_block(
+            driver=driver,
             include_axis_overrides=inc_axes,
             x_adc=ax,
             y_adc=ay,
@@ -1117,6 +1239,9 @@ def apply_config(
             mv_deadzone=mv_deadzone,
             scale_multiplier=scale_multiplier,
             scale_divisor=scale_divisor,
+            hires_deadzone=hires_deadzone,
+            hires_out_max=hires_out_max,
+            hires_calib_cycle=hires_calib_cycle,
             invert_x=invert_x,
             invert_y=invert_y,
             scroll_layer=s_layer,
@@ -1204,6 +1329,7 @@ def apply_config(
         "ok": True,
         "dry_run": dry_run,
         "applied": not dry_run,
+        "driver": driver,
         "mode": resolved_mode,
         "second_role": second_role if resolved_mode == "split-dual" else None,
         "shield_additions": shield_additions,
@@ -1226,17 +1352,20 @@ def validate_repo(target: Path, offline: bool = False) -> dict[str, Any]:
     warnings: list[dict[str, str]] = list(report.get("warnings", []))
 
     west = report.get("zmk", {}).get("west_yml", {})
-    if not west.get("has_analog_input_driver"):
-        errors.append(
-            {
-                "code": "MISSING_ANALOG_DRIVER",
-                "message": "badjeff/zmk-analog-input-driver is missing from config/west.yml.",
-            }
-        )
-
     all_js_shields: set[str] = set()
     for t in report.get("targets", []):
         all_js_shields.update(t["joystick_shields_present"])
+
+    uses_analog_input_driver = bool(all_js_shields & ANALOG_INPUT_SHIELD_NAMES)
+    uses_hires_driver = bool(all_js_shields & HIRES_SHIELD_NAMES)
+
+    if uses_analog_input_driver and not west.get("has_analog_input_driver"):
+        errors.append(
+            {
+                "code": "MISSING_ANALOG_DRIVER",
+                "message": "badjeff/zmk-analog-input-driver is missing from config/west.yml (required by analog-input shields).",
+            }
+        )
 
     if not all_js_shields:
         warnings.append(
@@ -1245,29 +1374,33 @@ def validate_repo(target: Path, offline: bool = False) -> dict[str, Any]:
                 "message": "No zmk_joystick* shield found in build.yaml (ok only if manually configured in your own shield overlay).",
             }
         )
-    if "zmk_joystick_peripheral" in all_js_shields and "zmk_joystick_central" not in all_js_shields:
+
+    has_peripheral = bool(all_js_shields & PERIPHERAL_SHIELD_NAMES)
+    if has_peripheral and "zmk_joystick_central" not in all_js_shields:
         errors.append(
             {
                 "code": "UNPAIRED_SPLIT_PERIPHERAL",
-                "message": "zmk_joystick_peripheral is in build.yaml without a matching zmk_joystick_central on the central half.",
+                "message": "A peripheral joystick shield is in build.yaml without a matching zmk_joystick_central on the central half.",
             }
         )
-    if "zmk_joystick_central" in all_js_shields and "zmk_joystick_peripheral" not in all_js_shields:
+    if "zmk_joystick_central" in all_js_shields and not has_peripheral:
         errors.append(
             {
                 "code": "UNPAIRED_SPLIT_CENTRAL",
-                "message": "zmk_joystick_central is in build.yaml without a matching zmk_joystick_peripheral on the peripheral half.",
+                "message": "zmk_joystick_central is in build.yaml without a matching zmk_joystick_peripheral or zmk_joystick_hires_peripheral on the peripheral half.",
             }
         )
 
-    uses_addon_shield = bool(all_js_shields & {"zmk_joystick_addon", "zmk_joystick_central", "zmk_joystick_peripheral"})
-    if uses_addon_shield and not west.get("has_zmk_joystick"):
+    uses_module_shield = bool(
+        all_js_shields & (HIRES_SHIELD_NAMES | {"zmk_joystick_addon", "zmk_joystick_central", "zmk_joystick_peripheral"})
+    )
+    if uses_module_shield and not west.get("has_zmk_joystick"):
         # Allow when validating the zmk-joystick repo itself
         if not (target / "boards" / "shields" / "zmk_joystick_addon").is_dir():
             errors.append(
                 {
                     "code": "MISSING_ZMK_JOYSTICK_MODULE",
-                    "message": "Add-on shield referenced in build.yaml, but FredForte/zmk-joystick is missing from config/west.yml.",
+                    "message": "zmk-joystick module shield referenced in build.yaml, but FredForte/zmk-joystick is missing from config/west.yml.",
                 }
             )
 
@@ -1358,6 +1491,12 @@ def run_interactive_setup(target: Path, offline: bool = False) -> int:
         return 1
 
     print()
+    print(c_bold("Driver options:"))
+    print("  1. hires        - Bundled driver: boot auto-calibration, dynamic poll downshift (better wireless battery), single west.yml module.")
+    print("  2. analog-input - badjeff/zmk-analog-input-driver: simple millivolt tuning, minimal DTS, constant polling rate.")
+    driver_raw = input("Driver [hires / analog-input] (hires): ").strip().lower() or "hires"
+    driver = "hires" if driver_raw in ("1", "hires") else "analog-input"
+
     default_mode = report["topology"]["suggested_mode"]
     mode_prompt = f"Install mode [unibody / split-central / split-peripheral / split-dual] ({default_mode}): "
     mode = input(mode_prompt).strip() or default_mode
@@ -1390,6 +1529,7 @@ def run_interactive_setup(target: Path, offline: bool = False) -> int:
 
     preview = apply_config(
         target,
+        driver=driver,
         mode=mode,
         x_adc=x_adc,
         y_adc=y_adc,
@@ -1421,6 +1561,7 @@ def run_interactive_setup(target: Path, offline: bool = False) -> int:
             return 0
         res = apply_config(
             target,
+            driver=driver,
             mode=mode,
             x_adc=x_adc,
             y_adc=y_adc,
@@ -1464,6 +1605,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_apply = sub.add_parser("apply", help="Idempotently install zmk-joystick into a target ZMK repo.")
     p_apply.add_argument("--target", type=Path, default=Path("."), help="Path to target ZMK config repo.")
     p_apply.add_argument(
+        "--driver",
+        choices=["analog-input", "hires"],
+        default="analog-input",
+        help="Analog driver to use: 'hires' (bundled, auto-calib + poll downshift) or 'analog-input' (millivolt-based).",
+    )
+    p_apply.add_argument(
         "--mode",
         choices=["unibody", "split-central", "split-peripheral", "split-dual"],
         default=None,
@@ -1495,7 +1642,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_apply.add_argument("--mv-min-max", type=int, default=1600, help="Full deflection +/- mV (default: 1600).")
     p_apply.add_argument("--mv-deadzone", type=int, default=60, help="Deadzone radius in mV (default: 60).")
     p_apply.add_argument("--scale-multiplier", type=int, default=1, help="Cursor scale multiplier (default: 1).")
-    p_apply.add_argument("--scale-divisor", type=int, default=80, help="Cursor scale divisor (default: 80).")
+    p_apply.add_argument("--scale-divisor", type=int, default=80, help="Cursor scale divisor for analog-input (default: 80).")
+    p_apply.add_argument("--hires-deadzone", type=int, default=75, help="Center deadzone in 12-bit counts for hires (default: 75).")
+    p_apply.add_argument("--hires-out-max", type=int, default=19, help="Max cursor delta per tick for hires (default: 19).")
+    p_apply.add_argument("--hires-calib-cycle", type=int, default=50, help="Boot auto-calibration sample count for hires (default: 50).")
     p_apply.add_argument("--invert-x", action=argparse.BooleanOptionalAction, default=True, help="Invert X axis.")
     p_apply.add_argument("--invert-y", action=argparse.BooleanOptionalAction, default=True, help="Invert Y axis.")
     p_apply.add_argument("--scroll-layer", type=int, default=None, help="Optional layer index for scroll mode.")
@@ -1539,6 +1689,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "apply":
         res = apply_config(
             args.target,
+            driver=args.driver,
             mode=args.mode,
             central_shield=args.central_shield,
             peripheral_shield=args.peripheral_shield,
@@ -1552,6 +1703,9 @@ def main(argv: list[str] | None = None) -> int:
             mv_deadzone=args.mv_deadzone,
             scale_multiplier=args.scale_multiplier,
             scale_divisor=args.scale_divisor,
+            hires_deadzone=args.hires_deadzone,
+            hires_out_max=args.hires_out_max,
+            hires_calib_cycle=args.hires_calib_cycle,
             invert_x=args.invert_x,
             invert_y=args.invert_y,
             scroll_layer=args.scroll_layer,

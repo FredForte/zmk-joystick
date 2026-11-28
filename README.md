@@ -3,7 +3,7 @@
 [![Build ZMK firmware](https://github.com/FredForte/zmk-joystick/actions/workflows/build.yml/badge.svg)](https://github.com/FredForte/zmk-joystick/actions/workflows/build.yml)
 [![Verify Add-on Shields & CLI](https://github.com/FredForte/zmk-joystick/actions/workflows/verify-addons.yml/badge.svg)](https://github.com/FredForte/zmk-joystick/actions/workflows/verify-addons.yml)
 
-ZMK module and reference configuration for wiring a 2-axis analog thumbstick to a `nice!nano v2` (`nRF52840`) using [`badjeff/zmk-analog-input-driver`](https://github.com/badjeff/zmk-analog-input-driver).
+ZMK module and reference configuration for wiring a 2-axis analog thumbstick to a `nice!nano v2` (`nRF52840`). Supports two selectable drivers: [`badjeff/zmk-analog-input-driver`](https://github.com/badjeff/zmk-analog-input-driver) (`analog-input`) and a locally bundled, 16-bit-patched [`analog-axis-hires`](drivers/input/input_analog_axis_hires.c) (`hires`) with boot auto-calibration and dynamic poll downshift.
 
 It started as a personal test config and grew into a reusable module covering the annoying parts of nRF52840 analog setups: pin constraints on the `nice!nano v2`, the 60-second SAADC lockup caused by ZMK's stock battery driver (fixed here without forking ZMK), split-keyboard forwarding via `zmk,input-split`, layer-based scroll mode, and a zero-dependency Python CLI for checking pin collisions in existing ZMK repos.
 
@@ -65,15 +65,28 @@ On stock ZMK, `nice!nano v2` uses `zmk,battery-nrf-vddh` (`&vbatt`) to poll batt
 
 Instead of maintaining a forked ZMK branch, this module bundles a small replacement driver at [`drivers/sensor/battery_nrf_vddh_no_os.c`](drivers/sensor/battery_nrf_vddh_no_os.c) (`compatible = "zmk,battery-nrf-vddh-no-os"`) that sets `.oversampling = 0` and uses SAADC slot 1 (`AIN1`, unexposed on `nice!nano v2`). The shields disable `&vbatt` and point `chosen { zmk,battery = &vbatt_no_os; };` to it, keeping Bluetooth battery reporting working on stock ZMK `v0.3`.
 
+## Choosing a Driver
+
+Both drivers feel identical in cursor and scroll response on a `nice!nano v2`. Pick based on how you power and tune your board:
+
+| | `hires` (bundled, patched `analog-axis-hires`) | `analog-input` (`badjeff/zmk-analog-input-driver`) |
+| :--- | :--- | :--- |
+| **Best for** | Wireless / battery builds and minimal setup | Wired builds or explicit millivolt tuning |
+| **Calibration** | Auto-calibrates resting center on boot (`in-calib-cycle = <50>`) | Manual (`mv-mid`, `mv-min-max`, `mv-deadzone` in mV) |
+| **Power draw** | Dynamic poll downshift (`10 ms -> 30 ms -> 100 ms` when idle) + optional GPIO power gating | Constant polling rate (`100 Hz`) |
+| **`west.yml` modules** | Single module (`FredForte/zmk-joystick` only) | Two modules (`badjeff/zmk-analog-input-driver` + `FredForte/zmk-joystick`) |
+| **nRF52840 note** | Bundled copy fixes upstream's 32-bit buffer mismatch for 12-bit SAADC and signed `invert-output` | Works directly on 12-bit SAADC |
+
 ## Adding to an Existing ZMK Config
 
-This repo can be imported directly as a ZMK module (`config/west.yml`) and combined with your existing keyboard shield in `build.yaml`, similar to `nice_view`. The add-on shields do not touch `kscan` or `keymap`.
+This repo can be imported as a ZMK module (`config/west.yml`) and combined with your existing keyboard shield in `build.yaml`, similar to `nice_view`. The add-on shields do not touch `kscan` or `keymap`.
 
-| Setup | Shield(s) to add in `build.yaml` | Notes |
+| Setup | `hires` shield(s) | `analog-input` shield(s) |
 | :--- | :--- | :--- |
-| Unibody or split (joystick on central) | `zmk_joystick_addon` on central/unibody | Adds `vbatt_no_os`, `&adc`, `&anin0`, `&joystick_listener` |
-| Split (joystick on peripheral) | `zmk_joystick_peripheral` on peripheral, `zmk_joystick_central` on central | Peripheral forwards events via `zmk,input-split` (`reg = <0>`) to central's `&joystick_split_listener` |
-| Split dual (1 joystick per half) | `zmk_joystick_addon zmk_joystick_central` on central, `zmk_joystick_peripheral` on peripheral | Runs both sticks independently (e.g. cursor on central, dedicated scroll or precision cursor on peripheral) |
+| Standalone | `zmk_joystick_hires` | `zmk_joystick` |
+| Unibody or split (central) | `zmk_joystick_hires_addon` | `zmk_joystick_addon` |
+| Split (peripheral) | `zmk_joystick_hires_peripheral` + `zmk_joystick_central` | `zmk_joystick_peripheral` + `zmk_joystick_central` |
+| Split dual (1 per half) | `zmk_joystick_hires_addon zmk_joystick_central` + `zmk_joystick_hires_peripheral` | `zmk_joystick_addon zmk_joystick_central` + `zmk_joystick_peripheral` |
 
 ### Option 1: Interactive CLI / AI Agent Script
 
@@ -89,7 +102,7 @@ For scripting or coding agents (see [`SKILL.md`](SKILL.md) for the agent workflo
 
 ```bash
 python3 scripts/zmk_joystick.py inspect --target /path/to/zmk-config --json
-python3 scripts/zmk_joystick.py apply --target /path/to/zmk-config --mode split-dual --second-role scroll --dry-run --json
+python3 scripts/zmk_joystick.py apply --target /path/to/zmk-config --driver hires --mode split-dual --second-role scroll --dry-run --json
 python3 scripts/zmk_joystick.py validate --target /path/to/zmk-config --json
 ```
 
@@ -175,7 +188,7 @@ To measure your stick's exact millivolt readings over USB serial:
 
 ## Building & Flashing (Standalone Shield)
 
-**GitHub Actions:** Fork this repo, enable Actions, run the **Build ZMK firmware** workflow, download `firmware.zip`, and copy `zmk_joystick-nice_nano_v2-zmk.uf2` onto the `NICENANO` drive (double-tap Reset). Pre-built `.uf2` binaries are also attached to [Releases](https://github.com/FredForte/zmk-joystick/releases).
+**GitHub Actions:** Fork this repo, enable Actions, and open **Actions -> Build ZMK firmware -> Run workflow**. Pick `driver: default` (`zmk_joystick`) or `driver: hires` (`zmk_joystick_hires`), download `firmware.zip`, and copy the `.uf2` onto the `NICENANO` drive (double-tap Reset). When using `hires`, leave the stick untouched for ~0.5 s after reboot so boot auto-calibration settles. Pre-built `.uf2` binaries are also attached to [Releases](https://github.com/FredForte/zmk-joystick/releases).
 
 **Local build** (with a configured [ZMK toolchain](https://zmk.dev/docs/development/local-toolchain/setup)):
 
@@ -183,6 +196,7 @@ To measure your stick's exact millivolt readings over USB serial:
 git clone https://github.com/FredForte/zmk-joystick.git
 cd zmk-joystick
 west init -l config && west update && west zephyr-export
+# Use -DSHIELD=zmk_joystick_hires for the bundled hires driver:
 west build -s zmk/app -b nice_nano_v2 -- -DSHIELD=zmk_joystick -DZMK_EXTRA_MODULES="$PWD"
 ```
 

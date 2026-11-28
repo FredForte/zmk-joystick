@@ -1,4 +1,4 @@
-# CI verification matrix for composable add-on shields + experimental hires shield
+# CI verification matrix for all composable add-on shields (analog-input + hires)
 include:
   - board: nice_nano_v2
     shield: reviung41 zmk_joystick_addon
@@ -10,3 +10,9 @@ include:
     shield: corne_left zmk_joystick_addon zmk_joystick_central
   - board: nice_nano_v2
     shield: zmk_joystick_hires
+  - board: nice_nano_v2
+    shield: reviung41 zmk_joystick_hires_addon
+  - board: nice_nano_v2
+    shield: corne_right zmk_joystick_hires_peripheral
+  - board: nice_nano_v2
+    shield: corne_left zmk_joystick_hires_addon zmk_joystick_central
