@@ -26,11 +26,16 @@ struct analog_axis_hires_calibration {
 	uint32_t in_deadzone;
 };
 
+#define ANALOG_AXIS_HIRES_CURVE_POINTS 3
+
 struct analog_axis_hires_tuning {
 	int32_t out_min;
 	int32_t out_max;
 	uint16_t curve_exp_pct;
 	bool invert_output;
+	bool use_custom_curve;
+	uint8_t curve_x[ANALOG_AXIS_HIRES_CURVE_POINTS];
+	uint8_t curve_y[ANALOG_AXIS_HIRES_CURVE_POINTS];
 };
 
 struct analog_axis_hires_calib_state {

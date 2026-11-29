@@ -62,6 +62,7 @@ struct analog_axis_hires_config {
 	struct analog_axis_hires_calibration *calibration;
 	const struct analog_axis_hires_calibration *default_calibration;
 	struct analog_axis_hires_tuning *tuning;
+	const struct analog_axis_hires_tuning *default_tuning;
 	const uint8_t num_channels;
 };
 
@@ -165,6 +166,37 @@ int analog_axis_hires_tuning_get(const struct device *dev,
 	return 0;
 }
 
+static float analog_axis_hires_apply_curve(float t, uint16_t exp_pct);
+
+static void analog_axis_hires_sanitize_points(struct analog_axis_hires_tuning *tune)
+{
+	int x0 = CLAMP((int)tune->curve_x[0], 5, 85);
+	int x1 = CLAMP((int)tune->curve_x[1], x0 + 5, 90);
+	int x2 = CLAMP((int)tune->curve_x[2], x1 + 5, 95);
+
+	tune->curve_x[0] = (uint8_t)x0;
+	tune->curve_x[1] = (uint8_t)x1;
+	tune->curve_x[2] = (uint8_t)x2;
+	for (int k = 0; k < ANALOG_AXIS_HIRES_CURVE_POINTS; k++) {
+		if (tune->curve_y[k] > 100U) {
+			tune->curve_y[k] = 100U;
+		}
+	}
+}
+
+static void analog_axis_hires_sync_exp_points(struct analog_axis_hires_tuning *tune)
+{
+	static const uint8_t default_x[ANALOG_AXIS_HIRES_CURVE_POINTS] = {25U, 50U, 75U};
+
+	for (int k = 0; k < ANALOG_AXIS_HIRES_CURVE_POINTS; k++) {
+		tune->curve_x[k] = default_x[k];
+		float y = analog_axis_hires_apply_curve((float)default_x[k] * 0.01f,
+							tune->curve_exp_pct);
+		int yi = (int)(y * 100.0f + 0.5f);
+		tune->curve_y[k] = (uint8_t)CLAMP(yi, 0, 100);
+	}
+}
+
 int analog_axis_hires_tuning_set(const struct device *dev,
 				 int channel,
 				 const struct analog_axis_hires_tuning *new_tuning)
@@ -178,6 +210,11 @@ int analog_axis_hires_tuning_set(const struct device *dev,
 
 	k_sem_take(&data->cal_lock, K_FOREVER);
 	memcpy(&cfg->tuning[channel], new_tuning, sizeof(struct analog_axis_hires_tuning));
+	if (cfg->tuning[channel].use_custom_curve) {
+		analog_axis_hires_sanitize_points(&cfg->tuning[channel]);
+	} else {
+		analog_axis_hires_sync_exp_points(&cfg->tuning[channel]);
+	}
 	cfg->channel_data[channel].remainder = 0.0f;
 	k_sem_give(&data->cal_lock);
 
@@ -227,10 +264,12 @@ void analog_axis_hires_reset_defaults(const struct device *dev)
 	k_sem_take(&data->cal_lock, K_FOREVER);
 	for (int i = 0; i < cfg->num_channels; i++) {
 		cfg->calibration[i] = cfg->default_calibration[i];
-		cfg->tuning[i].out_min = cfg->channel_cfg[i].out_min;
-		cfg->tuning[i].out_max = cfg->channel_cfg[i].out_max;
-		cfg->tuning[i].curve_exp_pct = cfg->channel_cfg[i].curve_exp_pct;
-		cfg->tuning[i].invert_output = cfg->channel_cfg[i].invert_output;
+		cfg->tuning[i] = cfg->default_tuning[i];
+		if (cfg->tuning[i].use_custom_curve) {
+			analog_axis_hires_sanitize_points(&cfg->tuning[i]);
+		} else {
+			analog_axis_hires_sync_exp_points(&cfg->tuning[i]);
+		}
 		cfg->channel_data[i].remainder = 0.0f;
 	}
 	analog_axis_hires_reset_calib_state(dev, true);
@@ -269,6 +308,109 @@ static float analog_axis_hires_apply_curve(float t, uint16_t exp_pct)
 	return t3 + alpha * (t4 - t3);
 }
 
+/*
+ * Smooth monotone cubic Hermite spline (Fritsch-Carlson / PCHIP) through
+ * (0, 0), (x1, y1), (x2, y2), (x3, y3), (1, 1) with zero overshoot.
+ */
+static float analog_axis_hires_apply_custom_curve(float t,
+						  const struct analog_axis_hires_tuning *tune)
+{
+	if (t <= 0.0f) {
+		return 0.0f;
+	}
+	if (t >= 1.0f) {
+		return 1.0f;
+	}
+
+	float x[5] = {
+		0.0f,
+		(float)tune->curve_x[0] * 0.01f,
+		(float)tune->curve_x[1] * 0.01f,
+		(float)tune->curve_x[2] * 0.01f,
+		1.0f,
+	};
+	float y[5] = {
+		0.0f,
+		(float)tune->curve_y[0] * 0.01f,
+		(float)tune->curve_y[1] * 0.01f,
+		(float)tune->curve_y[2] * 0.01f,
+		1.0f,
+	};
+
+	float h[4];
+	float d[4];
+	for (int k = 0; k < 4; k++) {
+		h[k] = x[k + 1] - x[k];
+		if (h[k] < 1e-4f) {
+			h[k] = 1e-4f;
+		}
+		d[k] = (y[k + 1] - y[k]) / h[k];
+	}
+
+	float m[5];
+	m[0] = d[0];
+	m[4] = d[3];
+	for (int k = 1; k <= 3; k++) {
+		if (d[k - 1] * d[k] <= 0.0f) {
+			m[k] = 0.0f;
+		} else {
+			float w1 = 2.0f * h[k] + h[k - 1];
+			float w2 = h[k] + 2.0f * h[k - 1];
+			m[k] = (w1 + w2) / (w1 / d[k - 1] + w2 / d[k]);
+		}
+	}
+
+	/* Monotonicity clamp (keeps alpha^2 + beta^2 <= (alpha + beta)^2 <= 9 without sqrtf) */
+	for (int k = 0; k < 4; k++) {
+		float abs_dk = (d[k] < 0.0f) ? -d[k] : d[k];
+		if (abs_dk < 1e-6f) {
+			m[k] = 0.0f;
+			m[k + 1] = 0.0f;
+		} else {
+			float alpha = m[k] / d[k];
+			float beta = m[k + 1] / d[k];
+			if (alpha < 0.0f) {
+				alpha = 0.0f;
+				m[k] = 0.0f;
+			}
+			if (beta < 0.0f) {
+				beta = 0.0f;
+				m[k + 1] = 0.0f;
+			}
+			float sum = alpha + beta;
+			if (sum > 3.0f) {
+				float tau = 3.0f / sum;
+				m[k] = tau * alpha * d[k];
+				m[k + 1] = tau * beta * d[k];
+			}
+		}
+	}
+
+	int seg = 3;
+	for (int k = 0; k < 4; k++) {
+		if (t <= x[k + 1]) {
+			seg = k;
+			break;
+		}
+	}
+
+	float s = (t - x[seg]) / h[seg];
+	float s2 = s * s;
+	float s3 = s2 * s;
+	float val = (2.0f * s3 - 3.0f * s2 + 1.0f) * y[seg] +
+		    (s3 - 2.0f * s2 + s) * h[seg] * m[seg] +
+		    (-2.0f * s3 + 3.0f * s2) * y[seg + 1] +
+		    (s3 - s2) * h[seg] * m[seg + 1];
+
+	if (val < 0.0f) {
+		return 0.0f;
+	}
+	if (val > 1.0f) {
+		return 1.0f;
+	}
+	return val;
+}
+
 static int32_t analog_axis_hires_out_curved(const struct device *dev,
 					    int channel,
 					    int32_t raw_val,
@@ -295,7 +437,9 @@ static int32_t analog_axis_hires_out_curved(const struct device *dev,
 
 	float sign = (delta < 0.0f) ? -1.0f : 1.0f;
 	float t = (abs_delta - (float)cal->in_deadzone) / half_in;
-	float curved = analog_axis_hires_apply_curve(t, tune->curve_exp_pct);
+	float curved = tune->use_custom_curve
+		? analog_axis_hires_apply_custom_curve(t, tune)
+		: analog_axis_hires_apply_curve(t, tune->curve_exp_pct);
 	float half_out = (float)(tune->out_max - tune->out_min) * 0.5f;
 
 	/* Accumulate fractional sub-pixel remainder so gentle deflection stays smooth */
@@ -551,7 +695,7 @@ static void analog_axis_hires_loop(const struct device *dev)
 		// 	i, cal->in_deadzone, cal->in_min, cal->in_max, calib_state->calib_cnt);
 
 		bool outside_deadzone = false;
-		if (tune->curve_exp_pct > 100U) {
+		if (tune->use_custom_curve || tune->curve_exp_pct > 100U) {
 			out = analog_axis_hires_out_curved(dev, i, raw_val, &outside_deadzone);
 		} else if (cal->in_deadzone > 0) {
 			out = analog_axis_hires_out_deadzone(dev, i, raw_val);
@@ -899,6 +1043,14 @@ static int analog_axis_hires_init(const struct device *dev)
 		}
 	}
 
+	for (int i = 0; i < cfg->num_channels; i++) {
+		if (cfg->tuning[i].use_custom_curve) {
+			analog_axis_hires_sanitize_points(&cfg->tuning[i]);
+		} else {
+			analog_axis_hires_sync_exp_points(&cfg->tuning[i]);
+		}
+	}
+
 	analog_axis_hires_reset_calib_state(dev, true);
 
 #ifdef CONFIG_PM_DEVICE
@@ -1010,12 +1162,29 @@ static int analog_axis_hires_pm_action(const struct device *dev,
 		.in_deadzone = (int32_t)DT_PROP(node_id, in_deadzone), \
 	}
 
+#define ANALOG_AXIS_CURVE_X_DEF(node_id) \
+	COND_CODE_1(DT_NODE_HAS_PROP(node_id, curve_points), \
+		({ (uint8_t)DT_PROP_BY_IDX(node_id, curve_points, 0), \
+		   (uint8_t)DT_PROP_BY_IDX(node_id, curve_points, 2), \
+		   (uint8_t)DT_PROP_BY_IDX(node_id, curve_points, 4) }), \
+		({ 25U, 50U, 75U }))
+
+#define ANALOG_AXIS_CURVE_Y_DEF(node_id) \
+	COND_CODE_1(DT_NODE_HAS_PROP(node_id, curve_points), \
+		({ (uint8_t)DT_PROP_BY_IDX(node_id, curve_points, 1), \
+		   (uint8_t)DT_PROP_BY_IDX(node_id, curve_points, 3), \
+		   (uint8_t)DT_PROP_BY_IDX(node_id, curve_points, 5) }), \
+		({ 25U, 50U, 75U }))
+
 #define ANALOG_AXIS_CHANNEL_TUNE_DEF(node_id) \
 	{ \
 		.out_min = (int32_t)DT_PROP(node_id, out_min), \
 		.out_max = (int32_t)DT_PROP(node_id, out_max), \
 		.curve_exp_pct = DT_PROP_OR(node_id, curve_exp_pct, 100), \
 		.invert_output = DT_PROP(node_id, invert_output), \
+		.use_custom_curve = DT_NODE_HAS_PROP(node_id, curve_points), \
+		.curve_x = ANALOG_AXIS_CURVE_X_DEF(node_id), \
+		.curve_y = ANALOG_AXIS_CURVE_Y_DEF(node_id), \
 	}
 
 #define ANALOG_AXIS_INIT(inst)									\
@@ -1036,6 +1205,12 @@ static int analog_axis_hires_pm_action(const struct device *dev,
 		analog_axis_hires_calibration_##inst[ARRAY_SIZE(analog_axis_hires_channel_cfg_##inst)] = {	\
 			DT_INST_FOREACH_CHILD_STATUS_OKAY_SEP(					\
 				inst, ANALOG_AXIS_CHANNEL_CAL_DEF, (,))				\
+		};										\
+												\
+	static const struct analog_axis_hires_tuning							\
+		analog_axis_hires_default_tuning_##inst[ARRAY_SIZE(analog_axis_hires_channel_cfg_##inst)] = { \
+			DT_INST_FOREACH_CHILD_STATUS_OKAY_SEP(					\
+				inst, ANALOG_AXIS_CHANNEL_TUNE_DEF, (,))			\
 		};										\
 												\
 	static struct analog_axis_hires_tuning								\
@@ -1060,6 +1235,7 @@ static int analog_axis_hires_pm_action(const struct device *dev,
 		.calibration = analog_axis_hires_calibration_##inst,					\
 		.default_calibration = analog_axis_hires_default_cal_##inst,				\
 		.tuning = analog_axis_hires_tuning_##inst,						\
+		.default_tuning = analog_axis_hires_default_tuning_##inst,				\
 		.num_channels = ARRAY_SIZE(analog_axis_hires_channel_cfg_##inst),			\
 	};											\
 												\

@@ -1066,6 +1066,14 @@
     outY: 0,
     outMax: 15,
     curve: 300,
+    customCurve: false,
+    points: [
+      { x: 25, y: 2 },
+      { x: 50, y: 13 },
+      { x: 75, y: 42 },
+    ],
+    hoverPt: -1,
+    dragPt: -1,
     deadzone: 75,
     invX: true,
     invY: true,
@@ -1130,6 +1138,81 @@
     return t3 + ((expPct - 300) / 100) * (t4 - t3);
   }
 
+  /* Smooth monotone cubic Hermite spline (matches firmware Fritsch-Carlson math exactly) */
+  function applyCustomCurve(t, pts) {
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+
+    const x = [0, pts[0].x * 0.01, pts[1].x * 0.01, pts[2].x * 0.01, 1];
+    const y = [0, pts[0].y * 0.01, pts[1].y * 0.01, pts[2].y * 0.01, 1];
+    const h = [0, 0, 0, 0];
+    const d = [0, 0, 0, 0];
+
+    for (let k = 0; k < 4; k++) {
+      h[k] = Math.max(1e-4, x[k + 1] - x[k]);
+      d[k] = (y[k + 1] - y[k]) / h[k];
+    }
+
+    const m = [d[0], 0, 0, 0, d[3]];
+    for (let k = 1; k <= 3; k++) {
+      if (d[k - 1] * d[k] <= 0) {
+        m[k] = 0;
+      } else {
+        const w1 = 2 * h[k] + h[k - 1];
+        const w2 = h[k] + 2 * h[k - 1];
+        m[k] = (w1 + w2) / (w1 / d[k - 1] + w2 / d[k]);
+      }
+    }
+
+    for (let k = 0; k < 4; k++) {
+      if (Math.abs(d[k]) < 1e-6) {
+        m[k] = 0;
+        m[k + 1] = 0;
+      } else {
+        let alpha = m[k] / d[k];
+        let beta = m[k + 1] / d[k];
+        if (alpha < 0) { alpha = 0; m[k] = 0; }
+        if (beta < 0) { beta = 0; m[k + 1] = 0; }
+        const sum = alpha + beta;
+        if (sum > 3) {
+          const tau = 3 / sum;
+          m[k] = tau * alpha * d[k];
+          m[k + 1] = tau * beta * d[k];
+        }
+      }
+    }
+
+    let seg = 3;
+    for (let k = 0; k < 4; k++) {
+      if (t <= x[k + 1]) { seg = k; break; }
+    }
+
+    const s = (t - x[seg]) / h[seg];
+    const s2 = s * s, s3 = s2 * s;
+    const val = (2 * s3 - 3 * s2 + 1) * y[seg] +
+                (s3 - 2 * s2 + s) * h[seg] * m[seg] +
+                (-2 * s3 + 3 * s2) * y[seg + 1] +
+                (s3 - s2) * h[seg] * m[seg + 1];
+    return Math.max(0, Math.min(1, val));
+  }
+
+  function evalCurve(t) {
+    return state.customCurve ? applyCustomCurve(t, state.points) : applyCurve(t, state.curve);
+  }
+
+  function syncPointsFromExp(expPct) {
+    const xs = [25, 50, 75];
+    state.points = xs.map((x) => ({
+      x,
+      y: Math.round(applyCurve(x / 100, expPct) * 100),
+    }));
+  }
+
+  function pointsCmdString() {
+    const p = state.points;
+    return `js set points ${p[0].x} ${p[0].y} ${p[1].x} ${p[1].y} ${p[2].x} ${p[2].y}`;
+  }
+
   function curveLabel(v) {
     if (v <= 100) return "linear";
     if (v === 200) return "quadratic";
@@ -1178,7 +1261,7 @@
     if (Math.abs(delta) < state.deadzone) return 0;
     const sign = delta < 0 ? -1 : 1;
     const t = Math.min(1, (Math.abs(delta) - state.deadzone) / halfIn);
-    let out = Math.round(sign * applyCurve(t, state.curve) * state.outMax);
+    let out = Math.round(sign * evalCurve(t) * state.outMax);
     if (invert) out = -out;
     return out;
   }
@@ -1273,12 +1356,20 @@
     padCtx.stroke();
   }
 
+  const CURVE_PAD = 34;
+  const CURVE_SIZE = 320;
+  const CURVE_PLOT = CURVE_SIZE - CURVE_PAD * 2;
+
   function drawCurve() {
-    const W = 320, H = 320;
-    const pad = 34;
-    const plotW = W - pad * 2, plotH = H - pad * 2;
+    const W = CURVE_SIZE, H = CURVE_SIZE;
+    const pad = CURVE_PAD;
+    const plotW = CURVE_PLOT, plotH = CURVE_PLOT;
     const grid = cssVar("--grid-line");
+    const beerus = cssVar("--beerus");
     const beerusStrong = cssVar("--beerus-strong");
+    const surfacePanel = cssVar("--surface-panel");
+    const surfaceInset = cssVar("--surface-inset");
+    const bulma = cssVar("--bulma");
     const trunks = cssVar("--trunks");
     const accent = cssVar("--accent");
     const accentMid = cssVar("--accent-mid");
@@ -1326,7 +1417,7 @@
     curveCtx.moveTo(pad, pad + plotH);
     for (let s = 0; s <= 100; s++) {
       const t = s / 100;
-      const yVal = applyCurve(t, state.curve);
+      const yVal = evalCurve(t);
       curveCtx.lineTo(pad + t * plotW, pad + plotH - yVal * plotH);
     }
     curveCtx.lineTo(pad + plotW, pad + plotH);
@@ -1339,7 +1430,7 @@
     curveCtx.beginPath();
     for (let s = 0; s <= 100; s++) {
       const t = s / 100;
-      const yVal = applyCurve(t, state.curve);
+      const yVal = evalCurve(t);
       const x = pad + t * plotW;
       const y = pad + plotH - yVal * plotH;
       if (s === 0) curveCtx.moveTo(x, y);
@@ -1347,17 +1438,22 @@
     }
     curveCtx.stroke();
 
+    // Fixed endpoints (0,0) and (100,100)
+    curveCtx.fillStyle = trunks;
+    curveCtx.beginPath(); curveCtx.arc(pad, pad + plotH, 2.5, 0, Math.PI * 2); curveCtx.fill();
+    curveCtx.beginPath(); curveCtx.arc(pad + plotW, pad, 2.5, 0, Math.PI * 2); curveCtx.fill();
+
     // Live deflection dot + guide crosshairs
     const mag = Math.min(1, Math.hypot(axisNorm(state.rawX, 0), axisNorm(state.rawY, 1)));
     const dzNorm = state.deadzone / Math.max(1, (state.inMax[0] - state.inMin[0]) / 2);
     const tLive = mag <= dzNorm ? 0 : Math.min(1, (mag - dzNorm) / Math.max(0.01, 1 - dzNorm));
-    const yLive = applyCurve(tLive, state.curve);
+    const yLive = evalCurve(tLive);
     const lx = pad + tLive * plotW;
     const ly = pad + plotH - yLive * plotH;
 
     if (tLive > 0) {
       curveCtx.strokeStyle = accentMid;
-      curveCtx.globalAlpha = 0.5;
+      curveCtx.globalAlpha = 0.45;
       curveCtx.setLineDash([2, 3]);
       curveCtx.lineWidth = 1;
       curveCtx.beginPath();
@@ -1366,15 +1462,74 @@
       curveCtx.stroke();
       curveCtx.setLineDash([]);
       curveCtx.globalAlpha = 1;
+
+      curveCtx.fillStyle = accent;
+      curveCtx.beginPath();
+      curveCtx.arc(lx, ly, 4.5, 0, Math.PI * 2);
+      curveCtx.fill();
+      curveCtx.strokeStyle = goten;
+      curveCtx.lineWidth = 1.5;
+      curveCtx.stroke();
     }
 
-    curveCtx.fillStyle = tLive > 0 ? accent : trunks;
-    curveCtx.beginPath();
-    curveCtx.arc(lx, ly, 5.5, 0, Math.PI * 2);
-    curveCtx.fill();
-    curveCtx.strokeStyle = goten;
-    curveCtx.lineWidth = 1.75;
-    curveCtx.stroke();
+    // Draggable control point handles (3 free X,Y knots)
+    const activeIdx = state.dragPt !== -1 ? state.dragPt : state.hoverPt;
+    state.points.forEach((pt, idx) => {
+      const hx = pad + (pt.x / 100) * plotW;
+      const hy = pad + plotH - (pt.y / 100) * plotH;
+      const isHot = idx === activeIdx;
+      const isDragging = idx === state.dragPt;
+
+      if (isHot) {
+        curveCtx.strokeStyle = accentMid;
+        curveCtx.globalAlpha = 0.4;
+        curveCtx.setLineDash([2, 2]);
+        curveCtx.lineWidth = 1;
+        curveCtx.beginPath();
+        curveCtx.moveTo(hx, pad + plotH); curveCtx.lineTo(hx, hy);
+        curveCtx.moveTo(pad, hy); curveCtx.lineTo(hx, hy);
+        curveCtx.stroke();
+        curveCtx.setLineDash([]);
+        curveCtx.globalAlpha = 1;
+      }
+
+      curveCtx.fillStyle = isDragging ? accent : surfaceInset;
+      curveCtx.beginPath();
+      curveCtx.arc(hx, hy, isHot ? 7 : 5.5, 0, Math.PI * 2);
+      curveCtx.fill();
+      curveCtx.strokeStyle = isHot ? accent : accentMid;
+      curveCtx.lineWidth = isHot ? 2.25 : 1.75;
+      curveCtx.stroke();
+    });
+
+    // Floating coordinate pill for hovered or dragged node
+    if (activeIdx !== -1) {
+      const pt = state.points[activeIdx];
+      const hx = pad + (pt.x / 100) * plotW;
+      const hy = pad + plotH - (pt.y / 100) * plotH;
+      const label = `${pt.x}%, ${pt.y}%`;
+      curveCtx.font = "600 10.5px 'Google Sans Flex', sans-serif";
+      const tw = curveCtx.measureText(label).width;
+      const bw = tw + 12, bh = 20;
+      let bx = hx - bw / 2;
+      let by = hy - bh - 11;
+      if (bx < pad) bx = pad;
+      if (bx + bw > pad + plotW) bx = pad + plotW - bw;
+      if (by < 6) by = hy + 11;
+
+      curveCtx.fillStyle = surfacePanel;
+      curveCtx.strokeStyle = beerus;
+      curveCtx.lineWidth = 1;
+      curveCtx.beginPath();
+      curveCtx.roundRect(bx, by, bw, bh, 5);
+      curveCtx.fill();
+      curveCtx.stroke();
+
+      curveCtx.fillStyle = bulma;
+      curveCtx.textAlign = "center";
+      curveCtx.textBaseline = "middle";
+      curveCtx.fillText(label, bx + bw / 2, by + bh / 2 + 0.5);
+    }
 
     // Axis captions
     curveCtx.fillStyle = trunks;
@@ -1390,18 +1545,22 @@
     const invXLine = state.invX ? "    invert-output;\n" : "    /delete-property/ invert-output;\n";
     const invYLine = state.invY ? "    invert-output;\n" : "    /delete-property/ invert-output;\n";
     const verNote = state.zmkVersion === "main" ? "ZMK main (Zephyr 4.1)" : "ZMK v0.3 (Zephyr 3.5)";
+    const p = state.points;
+    const curveProp = state.customCurve
+      ? `    curve-points = <${p[0].x} ${p[0].y} ${p[1].x} ${p[1].y} ${p[2].x} ${p[2].y}>;`
+      : `    curve-exp-pct = <${state.curve}>;`;
     el("dtsOutput").textContent =
 `/* Target: ${verNote} — ratiometric 12-bit SAADC (0..4095) */
 &x_ch {
     in-deadzone = <${state.deadzone}>;
-    curve-exp-pct = <${state.curve}>;
+${curveProp}
     out-min = <(-${state.outMax})>;
     out-max = <${state.outMax}>;
 ${invXLine}};
 
 &y_ch {
     in-deadzone = <${state.deadzone}>;
-    curve-exp-pct = <${state.curve}>;
+${curveProp}
     out-min = <(-${state.outMax})>;
     out-max = <${state.outMax}>;
 ${invYLine}};`;
@@ -1471,7 +1630,9 @@ python3 scripts/zmk_joystick.py apply --driver hires --zmk-version ${rev} \\
     el("outMaxRange").value = state.outMax;
     el("outMaxVal").textContent = `${state.outMax} px/tick`;
     el("curveRange").value = state.curve;
-    el("curveVal").textContent = `${state.curve} · ${curveLabel(state.curve)}`;
+    el("curveVal").textContent = state.customCurve
+      ? "Custom · 3 pts"
+      : `${state.curve} · ${curveLabel(state.curve)}`;
     el("dzRange").value = state.deadzone;
     el("dzVal").textContent = `${state.deadzone} counts`;
     el("invX").checked = state.invX;
@@ -1482,14 +1643,14 @@ python3 scripts/zmk_joystick.py apply --driver hires --zmk-version ${rev} \\
     paintRangeTrack(el("dzRange"));
 
     const hz = 100;
-    el("speedSummary").textContent = `${state.outMax * hz} px/s @ ${hz}Hz`;
-    el("s20").textContent = `${Math.round(applyCurve(0.2, state.curve) * state.outMax * hz)} px/s`;
-    el("s50").textContent = `${Math.round(applyCurve(0.5, state.curve) * state.outMax * hz)} px/s`;
-    el("s80").textContent = `${Math.round(applyCurve(0.8, state.curve) * state.outMax * hz)} px/s`;
+    el("speedSummary").textContent = `${state.outMax * hz} px/s · drag nodes`;
+    el("s20").textContent = `${Math.round(evalCurve(0.2) * state.outMax * hz)} px/s`;
+    el("s50").textContent = `${Math.round(evalCurve(0.5) * state.outMax * hz)} px/s`;
+    el("s80").textContent = `${Math.round(evalCurve(0.8) * state.outMax * hz)} px/s`;
     el("s100").textContent = `${state.outMax * hz} px/s`;
 
     document.querySelectorAll(".seg-btn[data-curve]").forEach((b) => {
-      b.classList.toggle("active", Number(b.dataset.curve) === state.curve);
+      b.classList.toggle("active", !state.customCurve && Number(b.dataset.curve) === state.curve);
     });
 
     drawPad();
@@ -1572,6 +1733,16 @@ python3 scripts/zmk_joystick.py apply --driver hires --zmk-version ${rev} \\
           state.deadzone = ax.deadzone;
           state.outMax = ax.out_max;
           state.curve = ax.curve;
+          state.customCurve = Boolean(ax.custom_curve);
+          if (Array.isArray(ax.pts) && ax.pts.length === 6) {
+            state.points = [
+              { x: ax.pts[0], y: ax.pts[1] },
+              { x: ax.pts[2], y: ax.pts[3] },
+              { x: ax.pts[4], y: ax.pts[5] },
+            ];
+          } else {
+            syncPointsFromExp(state.curve);
+          }
           state.invX = Boolean(ax.invert);
           state.invY = Boolean(ay.invert);
           renderAll();
@@ -1695,6 +1866,8 @@ python3 scripts/zmk_joystick.py apply --driver hires --zmk-version ${rev} \\
 
   el("curveRange").addEventListener("input", (e) => {
     state.curve = Number(e.target.value);
+    state.customCurve = false;
+    syncPointsFromExp(state.curve);
     renderAll();
     sendDebounced("curve", `js set curve ${state.curve}`);
   });
@@ -1702,6 +1875,8 @@ python3 scripts/zmk_joystick.py apply --driver hires --zmk-version ${rev} \\
   document.querySelectorAll(".seg-btn[data-curve]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.curve = Number(btn.dataset.curve);
+      state.customCurve = false;
+      syncPointsFromExp(state.curve);
       renderAll();
       sendCmd(`js set curve ${state.curve}`);
     });
@@ -1766,6 +1941,91 @@ python3 scripts/zmk_joystick.py apply --driver hires --zmk-version ${rev} \\
     renderAll();
   });
 
+  // Interactive draggable control points on Response Curve canvas
+  function curveEventToLogical(ev) {
+    const rect = curveCanvas.getBoundingClientRect();
+    const scaleX = CURVE_SIZE / rect.width;
+    const scaleY = CURVE_SIZE / rect.height;
+    return {
+      lx: (ev.clientX - rect.left) * scaleX,
+      ly: (ev.clientY - rect.top) * scaleY,
+    };
+  }
+
+  function hitTestCurveHandle(lx, ly) {
+    let bestIdx = -1;
+    let bestDist = 18;
+    state.points.forEach((pt, idx) => {
+      const hx = CURVE_PAD + (pt.x / 100) * CURVE_PLOT;
+      const hy = CURVE_PAD + CURVE_PLOT - (pt.y / 100) * CURVE_PLOT;
+      const d = Math.hypot(lx - hx, ly - hy);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = idx;
+      }
+    });
+    return bestIdx;
+  }
+
+  function dragCurveHandle(ev) {
+    const idx = state.dragPt;
+    if (idx === -1) return;
+    const { lx, ly } = curveEventToLogical(ev);
+    const minX = idx === 0 ? 5 : state.points[idx - 1].x + 5;
+    const maxX = idx === state.points.length - 1 ? 95 : state.points[idx + 1].x - 5;
+    const rawX = Math.round(((lx - CURVE_PAD) / CURVE_PLOT) * 100);
+    const rawY = Math.round(((CURVE_PAD + CURVE_PLOT - ly) / CURVE_PLOT) * 100);
+    state.points[idx].x = Math.max(minX, Math.min(maxX, rawX));
+    state.points[idx].y = Math.max(0, Math.min(100, rawY));
+    state.customCurve = true;
+    renderAll();
+    sendDebounced("points", pointsCmdString(), 50);
+  }
+
+  curveCanvas.addEventListener("pointerdown", (e) => {
+    const { lx, ly } = curveEventToLogical(e);
+    const hit = hitTestCurveHandle(lx, ly);
+    if (hit === -1) return;
+    state.dragPt = hit;
+    state.hoverPt = hit;
+    curveCanvas.style.cursor = "grabbing";
+    curveCanvas.setPointerCapture(e.pointerId);
+    dragCurveHandle(e);
+  });
+
+  curveCanvas.addEventListener("pointermove", (e) => {
+    if (state.dragPt !== -1) {
+      dragCurveHandle(e);
+      return;
+    }
+    const { lx, ly } = curveEventToLogical(e);
+    const hit = hitTestCurveHandle(lx, ly);
+    if (hit !== state.hoverPt) {
+      state.hoverPt = hit;
+      curveCanvas.style.cursor = hit !== -1 ? "grab" : "default";
+      drawCurve();
+    }
+  });
+
+  curveCanvas.addEventListener("pointerup", () => {
+    if (state.dragPt === -1) return;
+    state.dragPt = -1;
+    curveCanvas.style.cursor = state.hoverPt !== -1 ? "grab" : "default";
+    clearTimeout(pendingSend["points"]);
+    sendCmd(pointsCmdString());
+    drawCurve();
+  });
+
+  curveCanvas.addEventListener("pointerleave", () => {
+    if (state.dragPt !== -1) return;
+    if (state.hoverPt !== -1) {
+      state.hoverPt = -1;
+      curveCanvas.style.cursor = "default";
+      drawCurve();
+    }
+  });
+
+  syncPointsFromExp(state.curve);
   syncDrawerUI();
   renderAll();
   if (document.fonts && document.fonts.ready) {
