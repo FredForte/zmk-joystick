@@ -61,8 +61,9 @@ static int cmd_js_status(const struct shell *sh, size_t argc, char **argv)
 			"%s{\"ch\":%d,\"raw\":%d,\"out\":%d,\"in_min\":%d,\"in_max\":%d,"
 			"\"deadzone\":%u,\"out_max\":%d,\"curve\":%u,\"invert\":%d}",
 			(i > 0) ? "," : "",
-			i, raw, out, cal.in_min, cal.in_max,
-			cal.in_deadzone, tune.out_max, tune.curve_exp_pct,
+			i, (int)raw, (int)out, (int)cal.in_min, (int)cal.in_max,
+			(unsigned int)cal.in_deadzone, (int)tune.out_max,
+			(unsigned int)tune.curve_exp_pct,
 			tune.invert_output ? 1 : 0);
 	}
 	shell_print(sh, "]}");
@@ -84,7 +85,8 @@ static int cmd_js_live(const struct shell *sh, size_t argc, char **argv)
 	if (analog_axis_hires_num_axes(dev) > 1) {
 		analog_axis_hires_get_live(dev, 1, &ry, &oy);
 	}
-	shell_print(sh, "JS_LIVE {\"x\":%d,\"y\":%d,\"ox\":%d,\"oy\":%d}", rx, ry, ox, oy);
+	shell_print(sh, "JS_LIVE {\"x\":%d,\"y\":%d,\"ox\":%d,\"oy\":%d}",
+		    (int)rx, (int)ry, (int)ox, (int)oy);
 	return 0;
 }
 
@@ -112,7 +114,7 @@ static int cmd_js_set(const struct shell *sh, size_t argc, char **argv)
 			tune.out_max = val;
 			analog_axis_hires_tuning_set(dev, i, &tune);
 		}
-		shell_print(sh, "JS_OK out_max=%d", val);
+		shell_print(sh, "JS_OK out_max=%d", (int)val);
 		return 0;
 	}
 
@@ -136,7 +138,7 @@ static int cmd_js_set(const struct shell *sh, size_t argc, char **argv)
 			cal.in_deadzone = val;
 			analog_axis_hires_calibration_set(dev, i, &cal);
 		}
-		shell_print(sh, "JS_OK deadzone=%u", val);
+		shell_print(sh, "JS_OK deadzone=%u", (unsigned int)val);
 		return 0;
 	}
 
