@@ -8,6 +8,7 @@
  * kscan or keymap, and requires no external badjeff west dependency.
  */
 
+#include <zephyr/dt-bindings/adc/adc.h>
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 #include <dt-bindings/zmk/input_transform.h>
 #include <input/processors.dtsi>
@@ -33,18 +34,18 @@
 
     channel@5 {
         reg = <5>;
-        zephyr,gain = "ADC_GAIN_1_6";
-        zephyr,reference = "ADC_REF_INTERNAL";
-        zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+        zephyr,gain = "ADC_GAIN_1_4";
+        zephyr,reference = "ADC_REF_VDD_1_4";
+        zephyr,acquisition-time = <ADC_ACQ_TIME(ADC_ACQ_TIME_MICROSECONDS, 40)>;
         zephyr,input-positive = <NRF_SAADC_AIN5>; /* nice!nano v2 pin 029 (P0.29) */
         zephyr,resolution = <12>;
     };
 
     channel@7 {
         reg = <7>;
-        zephyr,gain = "ADC_GAIN_1_6";
-        zephyr,reference = "ADC_REF_INTERNAL";
-        zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+        zephyr,gain = "ADC_GAIN_1_4";
+        zephyr,reference = "ADC_REF_VDD_1_4";
+        zephyr,acquisition-time = <ADC_ACQ_TIME(ADC_ACQ_TIME_MICROSECONDS, 40)>;
         zephyr,input-positive = <NRF_SAADC_AIN7>; /* nice!nano v2 pin 031 (P0.31) */
         zephyr,resolution = <12>;
     };
@@ -59,7 +60,7 @@
         x_ch: axis-x {
             io-channels = <&adc 5>;
             in-min = <100>;
-            in-max = <3654>;
+            in-max = <3995>;
             in-deadzone = <75>;
             in-calib-cycle = <50>;
             curve-exp-pct = <300>;
@@ -74,7 +75,7 @@
         y_ch: axis-y {
             io-channels = <&adc 7>;
             in-min = <100>;
-            in-max = <3654>;
+            in-max = <3995>;
             in-deadzone = <75>;
             in-calib-cycle = <50>;
             curve-exp-pct = <300>;
