@@ -1,0 +1,1682 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zmk-joystick — nRF52840 Tuner</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+  /* Monochrome Moon Design System tokens (Dark default + Light toggle) */
+  :root,
+  [data-theme="dark"] {
+    --goku: #09090b;
+    --gohan: #131316;
+    --surface-panel: #18181c;
+    --surface-inset: #0e0e11;
+    --beerus: #26262b;
+    --beerus-strong: #3a3a42;
+    --bulma: #f4f4f5;
+    --trunks: #8e8e98;
+    --goten: #0a0a0c;
+
+    /* Desaturated monochrome accents */
+    --accent: #e4e4e7;
+    --accent-hover: #ffffff;
+    --accent-mid: #a1a1aa;
+    --accent-soft: rgba(228, 228, 231, 0.10);
+    --accent-soft-hover: rgba(228, 228, 231, 0.16);
+    --heles: rgba(255, 255, 255, 0.05);
+    --grid-line: #1f1f24;
+
+    /* Subtle hardware LED indicators only */
+    --led-live: #34d399;
+    --led-live-glow: rgba(52, 211, 153, 0.35);
+    --led-demo: #f59e0b;
+    --led-demo-glow: rgba(245, 158, 11, 0.30);
+    --led-err: #f87171;
+
+    --window-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.03);
+    --radius-window: 12px;
+    --radius-ctrl: 6px;
+    --font-sans: "Google Sans Flex", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-mono: "Google Sans Flex", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+
+  [data-theme="light"] {
+    --goku: #e6e6ea;
+    --gohan: #f7f7f9;
+    --surface-panel: #ffffff;
+    --surface-inset: #efeff2;
+    --beerus: #d8d8de;
+    --beerus-strong: #b6b6c0;
+    --bulma: #141417;
+    --trunks: #62626c;
+    --goten: #ffffff;
+
+    --accent: #27272a;
+    --accent-hover: #09090b;
+    --accent-mid: #71717a;
+    --accent-soft: rgba(39, 39, 42, 0.08);
+    --accent-soft-hover: rgba(39, 39, 42, 0.13);
+    --heles: rgba(0, 0, 0, 0.04);
+    --grid-line: #e4e4e9;
+
+    --led-live: #10b981;
+    --led-live-glow: rgba(16, 185, 129, 0.25);
+    --led-demo: #d97706;
+    --led-demo-glow: rgba(217, 119, 6, 0.22);
+    --led-err: #dc2626;
+
+    --window-shadow: 0 20px 50px rgba(0, 0, 0, 0.10), 0 1px 3px rgba(0, 0, 0, 0.06);
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    min-height: 100%;
+    margin: 0;
+  }
+
+  body {
+    background: var(--goku);
+    color: var(--bulma);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 18px;
+  }
+
+  /* Single Unified Desktop Studio Window */
+  .studio-window {
+    width: 100%;
+    max-width: 1120px;
+    background: var(--gohan);
+    border: 1px solid var(--beerus);
+    border-radius: var(--radius-window);
+    box-shadow: var(--window-shadow);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Top Application Toolbar */
+  .titlebar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 52px;
+    padding: 8px 16px;
+    background: var(--surface-panel);
+    border-bottom: 1px solid var(--beerus);
+    flex-wrap: wrap;
+  }
+
+  .titlebar-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .app-mark {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background: var(--surface-inset);
+    border: 1px solid var(--beerus);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--bulma);
+    flex-shrink: 0;
+  }
+
+  .app-title {
+    margin: 0;
+    font-size: 0.92rem;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    color: var(--bulma);
+    white-space: nowrap;
+  }
+
+  .title-sep {
+    color: var(--beerus-strong);
+    font-weight: 500;
+    user-select: none;
+  }
+
+  .hw-tag {
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    color: var(--trunks);
+    white-space: nowrap;
+  }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 999px;
+    background: var(--surface-inset);
+    border: 1px solid var(--beerus);
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--trunks);
+    white-space: nowrap;
+  }
+
+  .status-led {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--led-demo);
+    box-shadow: 0 0 0 3px var(--led-demo-glow);
+    flex-shrink: 0;
+  }
+
+  .status-pill.live {
+    color: var(--bulma);
+  }
+
+  .status-pill.live .status-led {
+    background: var(--led-live);
+    box-shadow: 0 0 0 3px var(--led-live-glow);
+  }
+
+  .titlebar-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .toolbar-divider {
+    width: 1px;
+    height: 20px;
+    background: var(--beerus);
+    margin: 0 4px;
+  }
+
+  /* Compact Desktop Controls */
+  button,
+  .icon-link {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: var(--radius-ctrl);
+    border: 1px solid var(--beerus);
+    background: transparent;
+    color: var(--bulma);
+    font-family: var(--font-sans);
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.06s ease;
+    white-space: nowrap;
+  }
+
+  button:hover:not(:disabled),
+  .icon-link:hover {
+    background: var(--heles);
+    border-color: var(--beerus-strong);
+  }
+
+  button:active:not(:disabled) {
+    transform: translateY(0.5px);
+  }
+
+  button:disabled {
+    opacity: 0.36;
+    cursor: not-allowed;
+  }
+
+  button.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--goten);
+  }
+
+  button.primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
+
+  button.icon-btn,
+  .icon-link {
+    width: 32px;
+    padding: 0;
+    color: var(--trunks);
+  }
+
+  button.icon-btn:hover:not(:disabled),
+  .icon-link:hover {
+    color: var(--bulma);
+  }
+
+  /* Flat Inline Warning Banner */
+  .alert-strip {
+    display: none;
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--beerus);
+    background: var(--surface-inset);
+    color: var(--trunks);
+    font-size: 0.78rem;
+  }
+
+  .alert-strip strong {
+    color: var(--bulma);
+    font-weight: 600;
+  }
+
+  .alert-strip code {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    color: var(--bulma);
+  }
+
+  /* Main Split Workspace: Monitor (Left) + Inspector (Right) */
+  .workspace {
+    display: grid;
+    grid-template-columns: 1fr 348px;
+    min-height: 492px;
+  }
+
+  @media (max-width: 920px) {
+    .workspace {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  /* Shared Pane Header */
+  .pane-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    height: 36px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--beerus);
+    background: var(--gohan);
+  }
+
+  .pane-label {
+    font-size: 0.69rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--trunks);
+  }
+
+  .pane-meta {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: var(--trunks);
+  }
+
+  /* Left Monitor Pane */
+  .monitor-pane {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .scopes {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    flex: 1;
+  }
+
+  @media (max-width: 660px) {
+    .scopes {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .scope {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .scope + .scope {
+    border-left: 1px solid var(--beerus);
+  }
+
+  @media (max-width: 660px) {
+    .scope + .scope {
+      border-left: none;
+      border-top: 1px solid var(--beerus);
+    }
+  }
+
+  .scope-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 16px 6px;
+  }
+
+  .scope-title {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--bulma);
+  }
+
+  .scope-sub {
+    font-family: var(--font-mono);
+    font-size: 0.71rem;
+    color: var(--trunks);
+  }
+
+  .canvas-well {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 16px 14px;
+  }
+
+  canvas {
+    width: 100%;
+    max-width: 316px;
+    aspect-ratio: 1 / 1;
+    display: block;
+    border-radius: 8px;
+    background: var(--surface-inset);
+    border: 1px solid var(--beerus);
+    touch-action: none;
+  }
+
+  #padCanvas {
+    cursor: crosshair;
+  }
+
+  /* Hairline Telemetry Readout Strip */
+  .telemetry-row {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    border-top: 1px solid var(--beerus);
+    background: var(--surface-inset);
+  }
+
+  .metric {
+    padding: 8px 10px;
+    min-width: 0;
+  }
+
+  .metric + .metric {
+    border-left: 1px solid var(--beerus);
+  }
+
+  .metric span {
+    display: block;
+    font-size: 0.64rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--trunks);
+    margin-bottom: 2px;
+    white-space: nowrap;
+  }
+
+  .metric strong {
+    display: block;
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--bulma);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  /* Right Inspector Sidebar */
+  .inspector-pane {
+    display: flex;
+    flex-direction: column;
+    border-left: 1px solid var(--beerus);
+    background: var(--surface-panel);
+  }
+
+  @media (max-width: 920px) {
+    .inspector-pane {
+      border-left: none;
+      border-top: 1px solid var(--beerus);
+    }
+  }
+
+  .inspector-section {
+    padding: 16px;
+    border-bottom: 1px solid var(--beerus);
+  }
+
+  .control + .control {
+    margin-top: 16px;
+  }
+
+  .control-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  .control-head label {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--bulma);
+  }
+
+  .control-head code {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--trunks);
+    margin-left: 4px;
+  }
+
+  .control-head .val {
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--bulma);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  /* Precision Monochrome Slider */
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--beerus);
+    outline: none;
+    cursor: pointer;
+    display: block;
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 2px solid var(--surface-panel);
+    box-shadow: 0 0 0 1px var(--beerus-strong), 0 1px 3px rgba(0, 0, 0, 0.35);
+    transition: transform 0.1s ease, background 0.12s ease;
+  }
+
+  input[type="range"]::-webkit-slider-thumb:hover {
+    background: var(--accent-hover);
+    transform: scale(1.12);
+  }
+
+  input[type="range"]::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 2px solid var(--surface-panel);
+    box-shadow: 0 0 0 1px var(--beerus-strong);
+  }
+
+  /* Segmented Preset Control (Desktop Native Feel) */
+  .segmented {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    margin-top: 10px;
+    padding: 2px;
+    background: var(--surface-inset);
+    border: 1px solid var(--beerus);
+    border-radius: var(--radius-ctrl);
+    gap: 2px;
+  }
+
+  .segmented button.seg-btn {
+    height: 26px;
+    padding: 0 4px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    font-weight: 500;
+    color: var(--trunks);
+    background: transparent;
+  }
+
+  .segmented button.seg-btn:hover:not(:disabled) {
+    color: var(--bulma);
+    background: var(--heles);
+    border-color: transparent;
+  }
+
+  .segmented button.seg-btn.active {
+    background: var(--surface-panel);
+    border-color: var(--beerus-strong);
+    color: var(--bulma);
+    font-weight: 600;
+  }
+
+  /* Axis Switch Rows */
+  .switch-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .switch-row-label {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .switch-row-label strong {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--bulma);
+  }
+
+  .switch-row-label span {
+    font-family: var(--font-mono);
+    font-size: 0.69rem;
+    color: var(--trunks);
+  }
+
+  .switch-row input {
+    position: absolute;
+    opacity: 0;
+    width: 0;
+    height: 0;
+  }
+
+  .switch-track {
+    position: relative;
+    width: 34px;
+    height: 18px;
+    border-radius: 999px;
+    background: var(--beerus);
+    border: 1px solid var(--beerus-strong);
+    transition: background 0.14s ease, border-color 0.14s ease;
+    flex-shrink: 0;
+  }
+
+  .switch-track::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--trunks);
+    transition: transform 0.14s ease, background 0.14s ease;
+  }
+
+  .switch-row input:checked + .switch-track {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+
+  .switch-row input:checked + .switch-track::after {
+    transform: translateX(16px);
+    background: var(--goten);
+  }
+
+  /* Inspector Actions Footer */
+  .inspector-actions {
+    margin-top: auto;
+    padding: 14px 16px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .action-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .inspector-actions button {
+    width: 100%;
+    height: 34px;
+  }
+
+  /* Bottom Utility Tabs & Drawer */
+  .drawer-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    height: 36px;
+    padding: 0 12px 0 8px;
+    border-top: 1px solid var(--beerus);
+    background: var(--surface-panel);
+  }
+
+  .tab-group {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    height: 100%;
+  }
+
+  button.tab-btn {
+    height: 100%;
+    padding: 0 12px;
+    border: none;
+    border-radius: 0;
+    border-top: 2px solid transparent;
+    border-bottom: 2px solid transparent;
+    color: var(--trunks);
+    font-size: 0.76rem;
+    font-weight: 600;
+  }
+
+  button.tab-btn:hover:not(:disabled) {
+    background: transparent;
+    color: var(--bulma);
+    border-color: transparent;
+  }
+
+  button.tab-btn.active {
+    color: var(--bulma);
+    border-bottom-color: var(--accent);
+  }
+
+  .tab-badge {
+    font-family: var(--font-mono);
+    font-size: 0.66rem;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--surface-inset);
+    border: 1px solid var(--beerus);
+    color: var(--trunks);
+  }
+
+  .drawer-tools {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  button.mini-btn {
+    height: 24px;
+    padding: 0 9px;
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--trunks);
+  }
+
+  button.mini-btn:hover:not(:disabled) {
+    color: var(--bulma);
+  }
+
+  .drawer-body {
+    display: none;
+    border-top: 1px solid var(--beerus);
+    background: var(--surface-inset);
+    padding: 12px 16px;
+  }
+
+  .drawer-body.open {
+    display: block;
+  }
+
+  .tab-panel {
+    display: none;
+  }
+
+  .tab-panel.active {
+    display: block;
+  }
+
+  pre {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    line-height: 1.55;
+    font-variant-numeric: tabular-nums;
+    overflow-x: auto;
+    color: var(--bulma);
+  }
+
+  #log {
+    max-height: 150px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+    color: var(--trunks);
+  }
+
+  /* Bottom Status Bar */
+  .statusbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 28px;
+    padding: 4px 16px;
+    border-top: 1px solid var(--beerus);
+    background: var(--gohan);
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    color: var(--trunks);
+    flex-wrap: wrap;
+  }
+
+  #toast {
+    color: var(--trunks);
+    transition: color 0.15s ease;
+  }
+
+  #toast.msg-ok { color: var(--bulma); }
+  #toast.msg-err { color: var(--led-err); }
+
+  .statusbar-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .statusbar a {
+    color: var(--trunks);
+    text-decoration: none;
+  }
+
+  .statusbar a:hover {
+    color: var(--bulma);
+    text-decoration: underline;
+  }
+</style>
+</head>
+<body>
+<div class="studio-window">
+  <!-- Top Desktop Titlebar / Toolbar -->
+  <header class="titlebar">
+    <div class="titlebar-left">
+      <span class="app-mark" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+          <circle cx="8" cy="8" r="6"/>
+          <line x1="8" y1="2" x2="8" y2="5"/>
+          <line x1="8" y1="11" x2="8" y2="14"/>
+          <line x1="2" y1="8" x2="5" y2="8"/>
+          <line x1="11" y1="8" x2="14" y2="8"/>
+          <circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none"/>
+        </svg>
+      </span>
+      <h1 class="app-title">zmk-joystick</h1>
+      <span class="title-sep">/</span>
+      <span class="hw-tag">nRF52840</span>
+      <span id="statusBadge" class="status-pill demo">
+        <span class="status-led"></span>
+        <span id="statusText">Demo Mode</span>
+      </span>
+    </div>
+
+    <div class="titlebar-right">
+      <button id="connectBtn" class="primary">Connect</button>
+      <button id="disconnectBtn" disabled>Disconnect</button>
+      <span class="toolbar-divider" aria-hidden="true"></span>
+      <button id="themeBtn" class="icon-btn" title="Toggle light / dark theme" aria-label="Toggle theme">&#9788;</button>
+      <a class="icon-link" href="https://github.com/FredForte/zmk-joystick" target="_blank" rel="noopener" title="FredForte/zmk-joystick on GitHub" aria-label="GitHub Repository">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/>
+        </svg>
+      </a>
+    </div>
+  </header>
+
+  <div id="noSerialBanner" class="alert-strip">
+    <strong>WebSerial unavailable:</strong> Open this tool in Chrome, Edge, or Brave to connect an <code>nRF52840</code> over USB. Curve preview and <code>.overlay</code> export remain active in Demo Mode.
+  </div>
+
+  <!-- Main Workspace -->
+  <main class="workspace">
+    <!-- Left Monitor Pane -->
+    <section class="monitor-pane">
+      <div class="pane-bar">
+        <span class="pane-label">Monitor</span>
+        <span id="padHint" class="pane-meta">Drag reticle to simulate</span>
+      </div>
+
+      <div class="scopes">
+        <!-- 2D Stick Scope -->
+        <div class="scope">
+          <div class="scope-head">
+            <span class="scope-title">2D Axis Vector</span>
+            <span class="scope-sub">SAADC 12-bit</span>
+          </div>
+          <div class="canvas-well">
+            <canvas id="padCanvas" width="320" height="320"></canvas>
+          </div>
+          <div class="telemetry-row">
+            <div class="metric"><span>Raw X</span><strong id="rawX">1877</strong></div>
+            <div class="metric"><span>Raw Y</span><strong id="rawY">1877</strong></div>
+            <div class="metric"><span>Out dX</span><strong id="outX">0</strong></div>
+            <div class="metric"><span>Out dY</span><strong id="outY">0</strong></div>
+          </div>
+        </div>
+
+        <!-- Response Curve Scope -->
+        <div class="scope">
+          <div class="scope-head">
+            <span class="scope-title">Response Curve</span>
+            <span id="speedSummary" class="scope-sub">1500 px/s @ 100Hz</span>
+          </div>
+          <div class="canvas-well">
+            <canvas id="curveCanvas" width="320" height="320"></canvas>
+          </div>
+          <div class="telemetry-row">
+            <div class="metric"><span>20%</span><strong id="s20">12 px/s</strong></div>
+            <div class="metric"><span>50%</span><strong id="s50">188 px/s</strong></div>
+            <div class="metric"><span>80%</span><strong id="s80">768 px/s</strong></div>
+            <div class="metric"><span>100%</span><strong id="s100">1500 px/s</strong></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Inspector Sidebar -->
+    <aside class="inspector-pane">
+      <div class="pane-bar">
+        <span class="pane-label">Inspector</span>
+        <span class="pane-meta">zmk_joystick_hires</span>
+      </div>
+
+      <div class="inspector-section">
+        <div class="control">
+          <div class="control-head">
+            <label for="outMaxRange">Max Speed <code>out-max</code></label>
+            <span class="val" id="outMaxVal">15 px/tick</span>
+          </div>
+          <input id="outMaxRange" type="range" min="4" max="40" step="1" value="15">
+        </div>
+
+        <div class="control">
+          <div class="control-head">
+            <label for="curveRange">Curve <code>curve-exp-pct</code></label>
+            <span class="val" id="curveVal">300 &middot; cubic</span>
+          </div>
+          <input id="curveRange" type="range" min="100" max="400" step="10" value="300">
+          <div class="segmented" role="group" aria-label="Curve presets">
+            <button class="seg-btn" data-curve="100" title="Linear (1.0x)">100</button>
+            <button class="seg-btn" data-curve="200" title="Quadratic (2.0x)">200</button>
+            <button class="seg-btn" data-curve="250" title="Quad/Cubic Blend (2.5x)">250</button>
+            <button class="seg-btn active" data-curve="300" title="Cubic (3.0x)">300</button>
+            <button class="seg-btn" data-curve="350" title="Sniper (3.5x)">350</button>
+          </div>
+        </div>
+
+        <div class="control">
+          <div class="control-head">
+            <label for="dzRange">Deadzone <code>in-deadzone</code></label>
+            <span class="val" id="dzVal">75 counts</span>
+          </div>
+          <input id="dzRange" type="range" min="0" max="300" step="5" value="75">
+        </div>
+      </div>
+
+      <div class="inspector-section">
+        <div class="switch-list">
+          <label class="switch-row">
+            <span class="switch-row-label">
+              <strong>Invert X Axis</strong>
+              <span>&amp;x_ch invert-output</span>
+            </span>
+            <input id="invX" type="checkbox" checked>
+            <span class="switch-track"></span>
+          </label>
+          <label class="switch-row">
+            <span class="switch-row-label">
+              <strong>Invert Y Axis</strong>
+              <span>&amp;y_ch invert-output</span>
+            </span>
+            <input id="invY" type="checkbox" checked>
+            <span class="switch-track"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="inspector-actions">
+        <button id="saveBtn" class="primary" disabled>Save to NVS Flash</button>
+        <div class="action-pair">
+          <button id="recalibBtn" disabled>Calibrate Center</button>
+          <button id="resetBtn" disabled>Reset Defaults</button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Bottom Collapsible Utility Drawer (Devicetree / Serial Console) -->
+  <section class="drawer-shell">
+    <div class="drawer-bar">
+      <div class="tab-group" role="tablist">
+        <button class="tab-btn" data-tab="overlay" role="tab" aria-selected="false">
+          Devicetree <span class="tab-badge">.overlay</span>
+        </button>
+        <button class="tab-btn" data-tab="console" role="tab" aria-selected="false">
+          Serial Console <span class="tab-badge">js</span>
+        </button>
+      </div>
+      <div class="drawer-tools">
+        <button id="copyBtn" class="mini-btn">Copy .overlay</button>
+        <button id="toggleDrawerBtn" class="mini-btn" aria-expanded="false">Expand</button>
+      </div>
+    </div>
+
+    <div id="drawerBody" class="drawer-body">
+      <div id="panel-overlay" class="tab-panel">
+        <pre id="dtsOutput"></pre>
+      </div>
+      <div id="panel-console" class="tab-panel">
+        <pre id="log">Not connected. Connect an nRF52840 board running zmk_joystick_hires to inspect live traffic.</pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- Bottom Desktop Status Bar -->
+  <footer class="statusbar">
+    <span id="toast">Ready &middot; Demo Mode (drag 2D reticle to preview curve)</span>
+    <div class="statusbar-right">
+      <span>115200 baud &middot; NVS</span>
+      <a href="https://github.com/FredForte/zmk-joystick" target="_blank" rel="noopener">FredForte/zmk-joystick</a>
+    </div>
+  </footer>
+</div>
+
+<script>
+(() => {
+  const state = {
+    connected: false,
+    inMin: [100, 100],
+    inMax: [3654, 3654],
+    rawX: 1877,
+    rawY: 1877,
+    outX: 0,
+    outY: 0,
+    outMax: 15,
+    curve: 300,
+    deadzone: 75,
+    invX: true,
+    invY: true,
+    demoDragging: false,
+    drawerOpen: false,
+    activeTab: "overlay",
+  };
+
+  let port = null;
+  let reader = null;
+  let writer = null;
+  let pollTimer = null;
+  let readLoopActive = false;
+  let lineBuffer = "";
+  const pendingSend = {};
+
+  const el = (id) => document.getElementById(id);
+  const padCanvas = el("padCanvas");
+  const padCtx = padCanvas.getContext("2d");
+  const curveCanvas = el("curveCanvas");
+  const curveCtx = curveCanvas.getContext("2d");
+
+  // Crisp HiDPI canvas scaling
+  function setupCanvasHiDPI(canvas, ctx) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const logical = 320;
+    canvas.width = logical * dpr;
+    canvas.height = logical * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  setupCanvasHiDPI(padCanvas, padCtx);
+  setupCanvasHiDPI(curveCanvas, curveCtx);
+
+  if (!("serial" in navigator)) {
+    el("noSerialBanner").style.display = "block";
+    el("connectBtn").disabled = true;
+  }
+
+  function cssVar(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
+
+  function paintRangeTrack(input) {
+    const min = Number(input.min), max = Number(input.max), val = Number(input.value);
+    const pct = ((val - min) / (max - min)) * 100;
+    const active = cssVar("--accent");
+    const rest = cssVar("--beerus");
+    input.style.background = `linear-gradient(to right, ${active} 0%, ${active} ${pct}%, ${rest} ${pct}%, ${rest} 100%)`;
+  }
+
+  function applyCurve(t, expPct) {
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    if (expPct <= 100) return t;
+    const t2 = t * t;
+    if (expPct <= 200) return t + ((expPct - 100) / 100) * (t2 - t);
+    const t3 = t2 * t;
+    if (expPct <= 300) return t2 + ((expPct - 200) / 100) * (t3 - t2);
+    const t4 = t3 * t;
+    if (expPct >= 400) return t4;
+    return t3 + ((expPct - 300) / 100) * (t4 - t3);
+  }
+
+  function curveLabel(v) {
+    if (v <= 100) return "linear";
+    if (v === 200) return "quadratic";
+    if (v === 250) return "blend";
+    if (v === 300) return "cubic";
+    if (v >= 400) return "quartic";
+    return (v / 100).toFixed(1) + "x";
+  }
+
+  function appendLog(line) {
+    const logEl = el("log");
+    const lines = logEl.textContent.split("\n");
+    lines.push(line);
+    if (lines.length > 80) lines.splice(0, lines.length - 80);
+    logEl.textContent = lines.join("\n");
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function defaultStatusMsg() {
+    return state.connected
+      ? "Connected · nRF52840 WebSerial live"
+      : "Ready · Demo Mode (drag 2D reticle to preview curve)";
+  }
+
+  function showToast(msg, isErr = false) {
+    const t = el("toast");
+    t.className = isErr ? "msg-err" : "msg-ok";
+    t.textContent = msg;
+    clearTimeout(t._timer);
+    t._timer = setTimeout(() => {
+      t.className = "";
+      t.textContent = defaultStatusMsg();
+    }, 3600);
+  }
+
+  function axisNorm(raw, idx) {
+    const mid = (state.inMin[idx] + state.inMax[idx]) / 2;
+    const half = Math.max(1, (state.inMax[idx] - state.inMin[idx]) / 2);
+    return Math.max(-1, Math.min(1, (raw - mid) / half));
+  }
+
+  function computeDemoOut(raw, idx, invert) {
+    const mid = (state.inMin[idx] + state.inMax[idx]) / 2;
+    const halfIn = Math.max(1, (state.inMax[idx] - state.inMin[idx]) / 2 - state.deadzone);
+    const delta = raw - mid;
+    if (Math.abs(delta) < state.deadzone) return 0;
+    const sign = delta < 0 ? -1 : 1;
+    const t = Math.min(1, (Math.abs(delta) - state.deadzone) / halfIn);
+    let out = Math.round(sign * applyCurve(t, state.curve) * state.outMax);
+    if (invert) out = -out;
+    return out;
+  }
+
+  function drawPad() {
+    const W = 320, H = 320;
+    const cx = W / 2, cy = H / 2, R = W * 0.40;
+    const beerus = cssVar("--beerus");
+    const beerusStrong = cssVar("--beerus-strong");
+    const grid = cssVar("--grid-line");
+    const trunks = cssVar("--trunks");
+    const accent = cssVar("--accent");
+    const accentMid = cssVar("--accent-mid");
+    const accentSoft = cssVar("--accent-soft");
+    const goten = cssVar("--goten");
+
+    padCtx.clearRect(0, 0, W, H);
+
+    // Subtle concentric rings (50% and 100%)
+    padCtx.strokeStyle = grid;
+    padCtx.lineWidth = 1;
+    padCtx.beginPath();
+    padCtx.arc(cx, cy, R * 0.5, 0, Math.PI * 2);
+    padCtx.stroke();
+
+    padCtx.strokeStyle = beerusStrong;
+    padCtx.lineWidth = 1.25;
+    padCtx.beginPath();
+    padCtx.arc(cx, cy, R, 0, Math.PI * 2);
+    padCtx.stroke();
+
+    // Crosshair axes
+    padCtx.strokeStyle = grid;
+    padCtx.lineWidth = 1;
+    padCtx.beginPath();
+    padCtx.moveTo(cx - R, cy); padCtx.lineTo(cx + R, cy);
+    padCtx.moveTo(cx, cy - R); padCtx.lineTo(cx, cy + R);
+    padCtx.stroke();
+
+    // Cardinal micro-labels
+    padCtx.fillStyle = trunks;
+    padCtx.font = "600 10.5px 'Google Sans Flex', sans-serif";
+    padCtx.textAlign = "center";
+    padCtx.textBaseline = "middle";
+    padCtx.fillText("-Y", cx, cy - R - 13);
+    padCtx.fillText("+Y", cx, cy + R + 13);
+    padCtx.fillText("-X", cx - R - 15, cy);
+    padCtx.fillText("+X", cx + R + 15, cy);
+
+    // Deadzone ring (monochrome dashed)
+    const halfX = Math.max(1, (state.inMax[0] - state.inMin[0]) / 2);
+    const dzR = Math.min(R, (state.deadzone / halfX) * R);
+    padCtx.fillStyle = accentSoft;
+    padCtx.strokeStyle = trunks;
+    padCtx.lineWidth = 1;
+    padCtx.setLineDash([3, 3]);
+    padCtx.beginPath();
+    padCtx.arc(cx, cy, dzR, 0, Math.PI * 2);
+    padCtx.fill();
+    padCtx.stroke();
+    padCtx.setLineDash([]);
+
+    // Current stick vector
+    let nx = axisNorm(state.rawX, 0);
+    let ny = axisNorm(state.rawY, 1);
+    if (state.invX) nx = -nx;
+    if (state.invY) ny = -ny;
+    const px = cx + nx * R;
+    const py = cy + ny * R;
+
+    padCtx.strokeStyle = accentMid;
+    padCtx.lineWidth = 1.75;
+    padCtx.beginPath();
+    padCtx.moveTo(cx, cy);
+    padCtx.lineTo(px, py);
+    padCtx.stroke();
+
+    // Center origin dot
+    padCtx.fillStyle = beerus;
+    padCtx.beginPath();
+    padCtx.arc(cx, cy, 2.5, 0, Math.PI * 2);
+    padCtx.fill();
+
+    // Active reticle dot
+    const active = (state.outX !== 0 || state.outY !== 0);
+    padCtx.fillStyle = active ? accent : trunks;
+    padCtx.beginPath();
+    padCtx.arc(px, py, 7, 0, Math.PI * 2);
+    padCtx.fill();
+    padCtx.strokeStyle = goten;
+    padCtx.lineWidth = 2;
+    padCtx.stroke();
+  }
+
+  function drawCurve() {
+    const W = 320, H = 320;
+    const pad = 34;
+    const plotW = W - pad * 2, plotH = H - pad * 2;
+    const grid = cssVar("--grid-line");
+    const beerusStrong = cssVar("--beerus-strong");
+    const trunks = cssVar("--trunks");
+    const accent = cssVar("--accent");
+    const accentMid = cssVar("--accent-mid");
+    const accentSoft = cssVar("--accent-soft");
+    const goten = cssVar("--goten");
+
+    curveCtx.clearRect(0, 0, W, H);
+
+    // 4x4 grid
+    curveCtx.strokeStyle = grid;
+    curveCtx.lineWidth = 1;
+    for (let i = 0; i <= 4; i++) {
+      const x = pad + (plotW * i) / 4;
+      const y = pad + (plotH * i) / 4;
+      curveCtx.beginPath(); curveCtx.moveTo(x, pad); curveCtx.lineTo(x, pad + plotH); curveCtx.stroke();
+      curveCtx.beginPath(); curveCtx.moveTo(pad, y); curveCtx.lineTo(pad + plotW, y); curveCtx.stroke();
+    }
+
+    // Plot frame border (left + bottom axes)
+    curveCtx.strokeStyle = beerusStrong;
+    curveCtx.lineWidth = 1;
+    curveCtx.beginPath();
+    curveCtx.moveTo(pad, pad);
+    curveCtx.lineTo(pad, pad + plotH);
+    curveCtx.lineTo(pad + plotW, pad + plotH);
+    curveCtx.stroke();
+
+    // Linear dashed reference
+    curveCtx.strokeStyle = trunks;
+    curveCtx.globalAlpha = 0.35;
+    curveCtx.setLineDash([4, 4]);
+    curveCtx.beginPath();
+    curveCtx.moveTo(pad, pad + plotH);
+    curveCtx.lineTo(pad + plotW, pad);
+    curveCtx.stroke();
+    curveCtx.setLineDash([]);
+    curveCtx.globalAlpha = 1;
+
+    // Curve area fill (subtle monochrome gradient)
+    const grad = curveCtx.createLinearGradient(0, pad, 0, pad + plotH);
+    grad.addColorStop(0, accentSoft);
+    grad.addColorStop(1, "rgba(128, 128, 128, 0)");
+    curveCtx.fillStyle = grad;
+    curveCtx.beginPath();
+    curveCtx.moveTo(pad, pad + plotH);
+    for (let s = 0; s <= 100; s++) {
+      const t = s / 100;
+      const yVal = applyCurve(t, state.curve);
+      curveCtx.lineTo(pad + t * plotW, pad + plotH - yVal * plotH);
+    }
+    curveCtx.lineTo(pad + plotW, pad + plotH);
+    curveCtx.closePath();
+    curveCtx.fill();
+
+    // Active response curve line
+    curveCtx.strokeStyle = accent;
+    curveCtx.lineWidth = 2;
+    curveCtx.beginPath();
+    for (let s = 0; s <= 100; s++) {
+      const t = s / 100;
+      const yVal = applyCurve(t, state.curve);
+      const x = pad + t * plotW;
+      const y = pad + plotH - yVal * plotH;
+      if (s === 0) curveCtx.moveTo(x, y);
+      else curveCtx.lineTo(x, y);
+    }
+    curveCtx.stroke();
+
+    // Live deflection dot + guide crosshairs
+    const mag = Math.min(1, Math.hypot(axisNorm(state.rawX, 0), axisNorm(state.rawY, 1)));
+    const dzNorm = state.deadzone / Math.max(1, (state.inMax[0] - state.inMin[0]) / 2);
+    const tLive = mag <= dzNorm ? 0 : Math.min(1, (mag - dzNorm) / Math.max(0.01, 1 - dzNorm));
+    const yLive = applyCurve(tLive, state.curve);
+    const lx = pad + tLive * plotW;
+    const ly = pad + plotH - yLive * plotH;
+
+    if (tLive > 0) {
+      curveCtx.strokeStyle = accentMid;
+      curveCtx.globalAlpha = 0.5;
+      curveCtx.setLineDash([2, 3]);
+      curveCtx.lineWidth = 1;
+      curveCtx.beginPath();
+      curveCtx.moveTo(lx, pad + plotH); curveCtx.lineTo(lx, ly);
+      curveCtx.moveTo(pad, ly); curveCtx.lineTo(lx, ly);
+      curveCtx.stroke();
+      curveCtx.setLineDash([]);
+      curveCtx.globalAlpha = 1;
+    }
+
+    curveCtx.fillStyle = tLive > 0 ? accent : trunks;
+    curveCtx.beginPath();
+    curveCtx.arc(lx, ly, 5.5, 0, Math.PI * 2);
+    curveCtx.fill();
+    curveCtx.strokeStyle = goten;
+    curveCtx.lineWidth = 1.75;
+    curveCtx.stroke();
+
+    // Axis captions
+    curveCtx.fillStyle = trunks;
+    curveCtx.font = "600 10.5px 'Google Sans Flex', sans-serif";
+    curveCtx.textAlign = "right";
+    curveCtx.textBaseline = "alphabetic";
+    curveCtx.fillText("TILT ->", pad + plotW, H - 11);
+    curveCtx.textAlign = "left";
+    curveCtx.fillText("SPEED", pad, pad - 11);
+  }
+
+  function updateDts() {
+    const invXLine = state.invX ? "    invert-output;\n" : "    /delete-property/ invert-output;\n";
+    const invYLine = state.invY ? "    invert-output;\n" : "    /delete-property/ invert-output;\n";
+    el("dtsOutput").textContent =
+`&x_ch {
+    in-deadzone = <${state.deadzone}>;
+    curve-exp-pct = <${state.curve}>;
+    out-min = <(-${state.outMax})>;
+    out-max = <${state.outMax}>;
+${invXLine}};
+
+&y_ch {
+    in-deadzone = <${state.deadzone}>;
+    curve-exp-pct = <${state.curve}>;
+    out-min = <(-${state.outMax})>;
+    out-max = <${state.outMax}>;
+${invYLine}};`;
+  }
+
+  function syncDrawerUI() {
+    el("drawerBody").classList.toggle("open", state.drawerOpen);
+    el("toggleDrawerBtn").textContent = state.drawerOpen ? "Collapse" : "Expand";
+    el("toggleDrawerBtn").setAttribute("aria-expanded", String(state.drawerOpen));
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      const active = state.drawerOpen && btn.dataset.tab === state.activeTab;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+    document.querySelectorAll(".tab-panel").forEach((panel) => {
+      panel.classList.toggle("active", panel.id === `panel-${state.activeTab}`);
+    });
+  }
+
+  function renderAll() {
+    if (!state.connected) {
+      state.outX = computeDemoOut(state.rawX, 0, state.invX);
+      state.outY = computeDemoOut(state.rawY, 1, state.invY);
+    }
+    el("rawX").textContent = state.rawX;
+    el("rawY").textContent = state.rawY;
+    el("outX").textContent = state.outX;
+    el("outY").textContent = state.outY;
+
+    el("outMaxRange").value = state.outMax;
+    el("outMaxVal").textContent = `${state.outMax} px/tick`;
+    el("curveRange").value = state.curve;
+    el("curveVal").textContent = `${state.curve} · ${curveLabel(state.curve)}`;
+    el("dzRange").value = state.deadzone;
+    el("dzVal").textContent = `${state.deadzone} counts`;
+    el("invX").checked = state.invX;
+    el("invY").checked = state.invY;
+
+    paintRangeTrack(el("outMaxRange"));
+    paintRangeTrack(el("curveRange"));
+    paintRangeTrack(el("dzRange"));
+
+    const hz = 100;
+    el("speedSummary").textContent = `${state.outMax * hz} px/s @ ${hz}Hz`;
+    el("s20").textContent = `${Math.round(applyCurve(0.2, state.curve) * state.outMax * hz)} px/s`;
+    el("s50").textContent = `${Math.round(applyCurve(0.5, state.curve) * state.outMax * hz)} px/s`;
+    el("s80").textContent = `${Math.round(applyCurve(0.8, state.curve) * state.outMax * hz)} px/s`;
+    el("s100").textContent = `${state.outMax * hz} px/s`;
+
+    document.querySelectorAll(".seg-btn[data-curve]").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.curve) === state.curve);
+    });
+
+    drawPad();
+    drawCurve();
+    updateDts();
+  }
+
+  // Bottom drawer tab interaction
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.tab;
+      if (state.drawerOpen && state.activeTab === target) {
+        state.drawerOpen = false;
+      } else {
+        state.activeTab = target;
+        state.drawerOpen = true;
+      }
+      syncDrawerUI();
+    });
+  });
+
+  el("toggleDrawerBtn").addEventListener("click", () => {
+    state.drawerOpen = !state.drawerOpen;
+    syncDrawerUI();
+  });
+
+  // Theme toggle (Moon Dark <-> Moon Light)
+  el("themeBtn").addEventListener("click", () => {
+    const html = document.documentElement;
+    const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    html.setAttribute("data-theme", next);
+    el("themeBtn").innerHTML = next === "dark" ? "&#9788;" : "&#9790;";
+    renderAll();
+  });
+
+  // Serial Transport
+  async function sendCmd(cmd) {
+    if (!state.connected || !writer) return;
+    const data = new TextEncoder().encode(cmd + "\r\n");
+    if (cmd !== "js live") appendLog("> " + cmd);
+    try {
+      await writer.write(data);
+    } catch (err) {
+      appendLog("! write error: " + err.message);
+    }
+  }
+
+  function sendDebounced(key, cmd, delayMs = 60) {
+    clearTimeout(pendingSend[key]);
+    pendingSend[key] = setTimeout(() => sendCmd(cmd), delayMs);
+  }
+
+  function handleLine(rawLine) {
+    const line = rawLine.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, "").trim();
+    if (!line) return;
+
+    const statusIdx = line.indexOf("JS_STATUS ");
+    if (statusIdx !== -1) {
+      try {
+        const parsed = JSON.parse(line.slice(statusIdx + 10));
+        if (parsed.axes && parsed.axes.length >= 2) {
+          const ax = parsed.axes[0], ay = parsed.axes[1];
+          state.inMin = [ax.in_min, ay.in_min];
+          state.inMax = [ax.in_max, ay.in_max];
+          state.rawX = ax.raw;
+          state.rawY = ay.raw;
+          state.outX = ax.out;
+          state.outY = ay.out;
+          state.deadzone = ax.deadzone;
+          state.outMax = ax.out_max;
+          state.curve = ax.curve;
+          state.invX = Boolean(ax.invert);
+          state.invY = Boolean(ay.invert);
+          renderAll();
+        }
+        appendLog("< " + line.slice(statusIdx));
+      } catch {}
+      return;
+    }
+
+    const liveIdx = line.indexOf("JS_LIVE ");
+    if (liveIdx !== -1) {
+      try {
+        const d = JSON.parse(line.slice(liveIdx + 8));
+        state.rawX = d.x;
+        state.rawY = d.y;
+        state.outX = d.ox;
+        state.outY = d.oy;
+        renderAll();
+      } catch {}
+      return;
+    }
+
+    const okIdx = line.indexOf("JS_OK ");
+    if (okIdx !== -1) {
+      const msg = line.slice(okIdx + 6);
+      appendLog("< JS_OK " + msg);
+      if (msg === "saved") showToast("Saved to nRF52840 NVS flash");
+      else if (msg === "recalib_started") {
+        showToast("Recalibrating center... keep stick still");
+        setTimeout(() => sendCmd("js status"), 800);
+      } else if (msg === "reset_defaults") {
+        showToast("Reset to Devicetree defaults");
+        setTimeout(() => sendCmd("js status"), 800);
+      }
+      return;
+    }
+
+    const errIdx = line.indexOf("JS_ERR ");
+    if (errIdx !== -1) {
+      const msg = line.slice(errIdx + 7);
+      appendLog("< JS_ERR " + msg);
+      showToast("Error: " + msg, true);
+    }
+  }
+
+  async function readLoop() {
+    const decoder = new TextDecoder();
+    readLoopActive = true;
+    while (readLoopActive && reader) {
+      try {
+        const { value, done } = await reader.read();
+        if (done) break;
+        lineBuffer += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = lineBuffer.indexOf("\n")) !== -1) {
+          const line = lineBuffer.slice(0, nl);
+          lineBuffer = lineBuffer.slice(nl + 1);
+          handleLine(line);
+        }
+      } catch (err) {
+        if (readLoopActive) appendLog("! read error: " + err.message);
+        break;
+      }
+    }
+  }
+
+  function setConnectedUI(on) {
+    state.connected = on;
+    const badge = el("statusBadge");
+    badge.className = "status-pill " + (on ? "live" : "demo");
+    el("statusText").textContent = on ? "Connected" : "Demo Mode";
+    el("connectBtn").disabled = on;
+    el("disconnectBtn").disabled = !on;
+    el("recalibBtn").disabled = !on;
+    el("saveBtn").disabled = !on;
+    el("resetBtn").disabled = !on;
+    el("padHint").textContent = on ? "Live nRF52840 telemetry" : "Drag reticle to simulate";
+    el("toast").textContent = defaultStatusMsg();
+  }
+
+  async function connect() {
+    try {
+      port = await navigator.serial.requestPort();
+      await port.open({ baudRate: 115200 });
+      try { await port.setSignals({ dataTerminalReady: true, requestToSend: true }); } catch {}
+      writer = port.writable.getWriter();
+      reader = port.readable.getReader();
+      setConnectedUI(true);
+      el("log").textContent = "Connected to nRF52840 over WebSerial (115200 baud).";
+      readLoop();
+      await new Promise((r) => setTimeout(r, 150));
+      await sendCmd("js status");
+      pollTimer = setInterval(() => sendCmd("js live"), 55);
+      showToast("Connected to nRF52840");
+    } catch (err) {
+      showToast("Connect cancelled/failed: " + err.message, true);
+    }
+  }
+
+  async function disconnect() {
+    clearInterval(pollTimer);
+    pollTimer = null;
+    readLoopActive = false;
+    try { if (reader) { await reader.cancel(); reader.releaseLock(); } } catch {}
+    try { if (writer) { writer.releaseLock(); } } catch {}
+    try { if (port) { await port.close(); } } catch {}
+    port = reader = writer = null;
+    setConnectedUI(false);
+    showToast("Disconnected");
+  }
+
+  // UI Events
+  el("connectBtn").addEventListener("click", connect);
+  el("disconnectBtn").addEventListener("click", disconnect);
+
+  el("outMaxRange").addEventListener("input", (e) => {
+    state.outMax = Number(e.target.value);
+    renderAll();
+    sendDebounced("out_max", `js set out_max ${state.outMax}`);
+  });
+
+  el("curveRange").addEventListener("input", (e) => {
+    state.curve = Number(e.target.value);
+    renderAll();
+    sendDebounced("curve", `js set curve ${state.curve}`);
+  });
+
+  document.querySelectorAll(".seg-btn[data-curve]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.curve = Number(btn.dataset.curve);
+      renderAll();
+      sendCmd(`js set curve ${state.curve}`);
+    });
+  });
+
+  el("dzRange").addEventListener("input", (e) => {
+    state.deadzone = Number(e.target.value);
+    renderAll();
+    sendDebounced("deadzone", `js set deadzone ${state.deadzone}`);
+  });
+
+  const onInvertChange = () => {
+    state.invX = el("invX").checked;
+    state.invY = el("invY").checked;
+    renderAll();
+    sendCmd(`js set invert ${state.invX ? 1 : 0} ${state.invY ? 1 : 0}`);
+  };
+  el("invX").addEventListener("change", onInvertChange);
+  el("invY").addEventListener("change", onInvertChange);
+
+  el("recalibBtn").addEventListener("click", () => sendCmd("js recalib"));
+  el("saveBtn").addEventListener("click", () => sendCmd("js save"));
+  el("resetBtn").addEventListener("click", () => sendCmd("js reset"));
+
+  el("copyBtn").addEventListener("click", async () => {
+    await navigator.clipboard.writeText(el("dtsOutput").textContent);
+    showToast("Copied .overlay snippet to clipboard");
+  });
+
+  // Demo mode dragging on 2D Pad
+  function updateDemoFromEvent(ev) {
+    if (state.connected) return;
+    const rect = padCanvas.getBoundingClientRect();
+    const cx = rect.width / 2, cy = rect.height / 2, R = rect.width * 0.40;
+    let nx = Math.max(-1, Math.min(1, (ev.clientX - rect.left - cx) / R));
+    let ny = Math.max(-1, Math.min(1, (ev.clientY - rect.top - cy) / R));
+    if (state.invX) nx = -nx;
+    if (state.invY) ny = -ny;
+    const midX = (state.inMin[0] + state.inMax[0]) / 2, halfX = (state.inMax[0] - state.inMin[0]) / 2;
+    const midY = (state.inMin[1] + state.inMax[1]) / 2, halfY = (state.inMax[1] - state.inMin[1]) / 2;
+    state.rawX = Math.round(midX + nx * halfX);
+    state.rawY = Math.round(midY + ny * halfY);
+    renderAll();
+  }
+
+  padCanvas.addEventListener("pointerdown", (e) => {
+    if (state.connected) return;
+    state.demoDragging = true;
+    padCanvas.setPointerCapture(e.pointerId);
+    updateDemoFromEvent(e);
+  });
+  padCanvas.addEventListener("pointermove", (e) => {
+    if (state.demoDragging) updateDemoFromEvent(e);
+  });
+  padCanvas.addEventListener("pointerup", () => {
+    if (!state.demoDragging) return;
+    state.demoDragging = false;
+    state.rawX = Math.round((state.inMin[0] + state.inMax[0]) / 2);
+    state.rawY = Math.round((state.inMin[1] + state.inMax[1]) / 2);
+    renderAll();
+  });
+
+  syncDrawerUI();
+  renderAll();
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => renderAll());
+  }
+})();
+</script>
+</body>
+</html>

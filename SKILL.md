@@ -104,7 +104,7 @@ python3 scripts/zmk_joystick.py apply \
 | `--second-role` | `scroll` | 2nd (peripheral) stick role in `split-dual`: `scroll`, `precision` (1/3 speed), or `cursor` |
 | `--x-adc`, `--y-adc` | `5`, `7` | SAADC channels for primary joystick (`5`=P0.29, `7`=P0.31, `0`=P0.02) |
 | `--p-x-adc`, `--p-y-adc` | `--x-adc`, `--y-adc` | Independent peripheral SAADC channels in `split-dual` mode |
-| `--hires-deadzone`, `--hires-out-max`, `--hires-calib-cycle`, `--hires-curve` | `75`, `25`, `50`, `250` | Tuning flags for `--driver hires` (`--hires-curve`: `100`=linear, `200`=quadratic, `250`=blend, `300`=cubic) |
+| `--hires-deadzone`, `--hires-out-max`, `--hires-calib-cycle`, `--hires-curve` | `75`, `15`, `50`, `300` | Tuning flags for `--driver hires` (`--hires-curve`: `100`=linear, `200`=quadratic, `250`=blend, `300`=cubic) |
 | `--central-shield`, `--peripheral-shield` | auto | Explicit shield names from `build.yaml` |
 | `--scroll-layer` / `--scroll-divisor` | none / `128` | Optional layer-triggered scroll mode on primary listener |
 | `--pin-zmk` | none | Pin ZMK revision in `config/west.yml` and `.github/workflows/build.yml` (e.g. `v0.3`) |

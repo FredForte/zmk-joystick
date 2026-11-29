@@ -40,4 +40,13 @@ config INPUT_ANALOG_AXIS_HIRES_SETTINGS_MAX_AXES
 	  Maximum number of axes that can have calibration value saved in
 	  settings.
 
+config INPUT_ANALOG_AXIS_HIRES_SHELL
+	bool "Analog axis hires USB serial shell tuner (js commands)"
+	default n
+	depends on SHELL
+	help
+	  Expose runtime joystick tuning commands (`js status`, `js live`,
+	  `js set`, `js recalib`, `js save`, `js reset`) over Zephyr Shell
+	  for terminal or WebSerial visual tuning.
+
 endif

@@ -823,9 +823,9 @@ def build_overlay_override_block(
     scale_multiplier: int,
     scale_divisor: int,
     hires_deadzone: int = 75,
-    hires_out_max: int = 25,
+    hires_out_max: int = 15,
     hires_calib_cycle: int = 50,
-    hires_curve: int = 250,
+    hires_curve: int = 300,
     invert_x: bool,
     invert_y: bool,
     scroll_layer: int | None,
@@ -1015,9 +1015,9 @@ def apply_config(
     scale_multiplier: int = 1,
     scale_divisor: int = 80,
     hires_deadzone: int = 75,
-    hires_out_max: int = 25,
+    hires_out_max: int = 15,
     hires_calib_cycle: int = 50,
-    hires_curve: int = 250,
+    hires_curve: int = 300,
     invert_x: bool = True,
     invert_y: bool = True,
     scroll_layer: int | None = None,
@@ -1199,9 +1199,9 @@ def apply_config(
                     ax != 5,
                     ay != 7,
                     hires_deadzone != 75,
-                    hires_out_max != 25,
+                    hires_out_max != 15,
                     hires_calib_cycle != 50,
-                    hires_curve != 250,
+                    hires_curve != 300,
                     not invert_x,
                     not invert_y,
                 ]
@@ -1650,13 +1650,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_apply.add_argument("--scale-multiplier", type=int, default=1, help="Cursor scale multiplier (default: 1).")
     p_apply.add_argument("--scale-divisor", type=int, default=80, help="Cursor scale divisor for analog-input (default: 80).")
     p_apply.add_argument("--hires-deadzone", type=int, default=75, help="Center deadzone in 12-bit counts for hires (default: 75).")
-    p_apply.add_argument("--hires-out-max", type=int, default=25, help="Max cursor delta per tick for hires (default: 25).")
+    p_apply.add_argument("--hires-out-max", type=int, default=15, help="Max cursor delta per tick for hires (default: 15).")
     p_apply.add_argument("--hires-calib-cycle", type=int, default=50, help="Boot auto-calibration sample count for hires (default: 50).")
     p_apply.add_argument(
         "--hires-curve",
         type=int,
-        default=250,
-        help="Response curve exponent x100 for hires (100=linear, 200=quadratic, 250=blend, 300=cubic; default: 250).",
+        default=300,
+        help="Response curve exponent x100 for hires (100=linear, 200=quadratic, 250=blend, 300=cubic; default: 300).",
     )
     p_apply.add_argument("--invert-x", action=argparse.BooleanOptionalAction, default=True, help="Invert X axis.")
     p_apply.add_argument("--invert-y", action=argparse.BooleanOptionalAction, default=True, help="Invert Y axis.")

@@ -44,6 +44,7 @@ struct analog_axis_hires_channel_config {
 };
 
 struct analog_axis_hires_channel_data {
+	int32_t last_raw;
 	int32_t last_out;
 	float remainder;
 	struct analog_axis_hires_calib_state calib_state;
@@ -59,6 +60,8 @@ struct analog_axis_hires_config {
 	const struct analog_axis_hires_channel_config *channel_cfg;
 	struct analog_axis_hires_channel_data *channel_data;
 	struct analog_axis_hires_calibration *calibration;
+	const struct analog_axis_hires_calibration *default_calibration;
+	struct analog_axis_hires_tuning *tuning;
 	const uint8_t num_channels;
 };
 
@@ -133,9 +136,105 @@ int analog_axis_hires_calibration_set(const struct device *dev,
 
 	k_sem_take(&data->cal_lock, K_FOREVER);
 	memcpy(cal, new_cal, sizeof(struct analog_axis_hires_calibration));
+	/* Mark calibrated so boot auto-calibration does not overwrite loaded/manual values */
+	if (cfg->channel_data[channel].calib_state.history != NULL) {
+		free(cfg->channel_data[channel].calib_state.history);
+		cfg->channel_data[channel].calib_state.history = NULL;
+	}
+	cfg->channel_data[channel].calib_state.calibrated = true;
 	k_sem_give(&data->cal_lock);
 
 	return 0;
+}
+
+int analog_axis_hires_tuning_get(const struct device *dev,
+				 int channel,
+				 struct analog_axis_hires_tuning *out_tuning)
+{
+	const struct analog_axis_hires_config *cfg = dev->config;
+	struct analog_axis_hires_data *data = dev->data;
+
+	if (channel >= cfg->num_channels || out_tuning == NULL) {
+		return -EINVAL;
+	}
+
+	k_sem_take(&data->cal_lock, K_FOREVER);
+	memcpy(out_tuning, &cfg->tuning[channel], sizeof(struct analog_axis_hires_tuning));
+	k_sem_give(&data->cal_lock);
+
+	return 0;
+}
+
+int analog_axis_hires_tuning_set(const struct device *dev,
+				 int channel,
+				 const struct analog_axis_hires_tuning *new_tuning)
+{
+	const struct analog_axis_hires_config *cfg = dev->config;
+	struct analog_axis_hires_data *data = dev->data;
+
+	if (channel >= cfg->num_channels || new_tuning == NULL) {
+		return -EINVAL;
+	}
+
+	k_sem_take(&data->cal_lock, K_FOREVER);
+	memcpy(&cfg->tuning[channel], new_tuning, sizeof(struct analog_axis_hires_tuning));
+	cfg->channel_data[channel].remainder = 0.0f;
+	k_sem_give(&data->cal_lock);
+
+	return 0;
+}
+
+int analog_axis_hires_get_live(const struct device *dev,
+			       int channel,
+			       int32_t *raw_out,
+			       int32_t *val_out)
+{
+	const struct analog_axis_hires_config *cfg = dev->config;
+	struct analog_axis_hires_data *data = dev->data;
+
+	if (channel >= cfg->num_channels) {
+		return -EINVAL;
+	}
+
+	k_sem_take(&data->cal_lock, K_FOREVER);
+	if (raw_out != NULL) {
+		*raw_out = cfg->channel_data[channel].last_raw;
+	}
+	if (val_out != NULL) {
+		*val_out = cfg->channel_data[channel].last_out;
+	}
+	k_sem_give(&data->cal_lock);
+
+	return 0;
+}
+
+static void analog_axis_hires_reset_calib_state(const struct device *dev, bool force);
+
+void analog_axis_hires_recalibrate(const struct device *dev)
+{
+	struct analog_axis_hires_data *data = dev->data;
+
+	k_sem_take(&data->cal_lock, K_FOREVER);
+	analog_axis_hires_reset_calib_state(dev, true);
+	k_sem_give(&data->cal_lock);
+}
+
+void analog_axis_hires_reset_defaults(const struct device *dev)
+{
+	const struct analog_axis_hires_config *cfg = dev->config;
+	struct analog_axis_hires_data *data = dev->data;
+
+	k_sem_take(&data->cal_lock, K_FOREVER);
+	for (int i = 0; i < cfg->num_channels; i++) {
+		cfg->calibration[i] = cfg->default_calibration[i];
+		cfg->tuning[i].out_min = cfg->channel_cfg[i].out_min;
+		cfg->tuning[i].out_max = cfg->channel_cfg[i].out_max;
+		cfg->tuning[i].curve_exp_pct = cfg->channel_cfg[i].curve_exp_pct;
+		cfg->tuning[i].invert_output = cfg->channel_cfg[i].invert_output;
+		cfg->channel_data[i].remainder = 0.0f;
+	}
+	analog_axis_hires_reset_calib_state(dev, true);
+	k_sem_give(&data->cal_lock);
 }
 
 static float analog_axis_hires_apply_curve(float t, uint16_t exp_pct)
@@ -176,7 +275,7 @@ static int32_t analog_axis_hires_out_curved(const struct device *dev,
 					    bool *outside_deadzone)
 {
 	const struct analog_axis_hires_config *cfg = dev->config;
-	const struct analog_axis_hires_channel_config *axis_cfg = &cfg->channel_cfg[channel];
+	const struct analog_axis_hires_tuning *tune = &cfg->tuning[channel];
 	struct analog_axis_hires_channel_data *axis_data = &cfg->channel_data[channel];
 	struct analog_axis_hires_calibration *cal = &cfg->calibration[channel];
 
@@ -184,7 +283,7 @@ static int32_t analog_axis_hires_out_curved(const struct device *dev,
 	float half_in = ((float)(cal->in_max - cal->in_min) * 0.5f) - (float)cal->in_deadzone;
 	float delta = (float)raw_val - in_mid;
 	float abs_delta = (delta < 0.0f) ? -delta : delta;
-	int32_t out_mid = DIV_ROUND_CLOSEST(axis_cfg->out_max + axis_cfg->out_min, 2);
+	int32_t out_mid = DIV_ROUND_CLOSEST(tune->out_max + tune->out_min, 2);
 
 	if (half_in <= 0.0f || abs_delta < (float)cal->in_deadzone) {
 		axis_data->remainder = 0.0f;
@@ -196,8 +295,8 @@ static int32_t analog_axis_hires_out_curved(const struct device *dev,
 
 	float sign = (delta < 0.0f) ? -1.0f : 1.0f;
 	float t = (abs_delta - (float)cal->in_deadzone) / half_in;
-	float curved = analog_axis_hires_apply_curve(t, axis_cfg->curve_exp_pct);
-	float half_out = (float)(axis_cfg->out_max - axis_cfg->out_min) * 0.5f;
+	float curved = analog_axis_hires_apply_curve(t, tune->curve_exp_pct);
+	float half_out = (float)(tune->out_max - tune->out_min) * 0.5f;
 
 	/* Accumulate fractional sub-pixel remainder so gentle deflection stays smooth */
 	float acc = (sign * curved * half_out) + axis_data->remainder;
@@ -212,16 +311,16 @@ static int32_t analog_axis_hires_out_deadzone(const struct device *dev,
 					int32_t raw_val)
 {
 	const struct analog_axis_hires_config *cfg = dev->config;
-	const struct analog_axis_hires_channel_config *axis_cfg = &cfg->channel_cfg[channel];
+	const struct analog_axis_hires_tuning *tune = &cfg->tuning[channel];
 	struct analog_axis_hires_calibration *cal = &cfg->calibration[channel];
 
 	int32_t in_range = cal->in_max - cal->in_min;
-	int32_t out_range = axis_cfg->out_max - axis_cfg->out_min;
+	int32_t out_range = tune->out_max - tune->out_min;
 	int32_t in_mid = DIV_ROUND_CLOSEST(cal->in_min + cal->in_max, 2);
 	int32_t in_min = cal->in_min;
 
 	if (abs(raw_val - in_mid) < cal->in_deadzone) {
-		return DIV_ROUND_CLOSEST(axis_cfg->out_max + axis_cfg->out_min, 2);
+		return DIV_ROUND_CLOSEST(tune->out_max + tune->out_min, 2);
 	}
 
 	in_range -= cal->in_deadzone * 2;
@@ -236,7 +335,7 @@ static int32_t analog_axis_hires_out_deadzone(const struct device *dev,
 	float in = (double)val / (double)in_range;
 	int32_t out = in * out_range;
 	// LOG_DBG("%d / %d >> %d / %d", val, in_range, out, out_range);
-	return out + axis_cfg->out_min;
+	return out + tune->out_min;
 }
 
 static int32_t analog_axis_hires_out_linear(const struct device *dev,
@@ -244,17 +343,17 @@ static int32_t analog_axis_hires_out_linear(const struct device *dev,
 				      int32_t raw_val)
 {
 	const struct analog_axis_hires_config *cfg = dev->config;
-	const struct analog_axis_hires_channel_config *axis_cfg = &cfg->channel_cfg[channel];
+	const struct analog_axis_hires_tuning *tune = &cfg->tuning[channel];
 	struct analog_axis_hires_calibration *cal = &cfg->calibration[channel];
 
 	int32_t in_range = cal->in_max - cal->in_min;
-	int32_t out_range = axis_cfg->out_max - axis_cfg->out_min;
+	int32_t out_range = tune->out_max - tune->out_min;
 
 	int32_t val = raw_val - cal->in_min;
 	float in = (double)val / (double)in_range;
 	int32_t out = in * out_range;
 	// LOG_DBG("%d / %d >> %d / %d", val, in_range, out, out_range);
-	return out + axis_cfg->out_min;
+	return out + tune->out_min;
 }
 
 static void analog_axis_hires_loop(const struct device *dev)
@@ -368,6 +467,7 @@ static void analog_axis_hires_loop(const struct device *dev)
 
 	for (i = 0; i < cfg->num_channels; i++) {
 		const struct analog_axis_hires_channel_config *axis_cfg = &cfg->channel_cfg[i];
+		const struct analog_axis_hires_tuning *tune = &cfg->tuning[i];
 		struct analog_axis_hires_channel_data *axis_data = &cfg->channel_data[i];
 		struct analog_axis_hires_calibration *cal = &cfg->calibration[i];
 		int32_t raw_val = bufs[i];
@@ -375,6 +475,7 @@ static void analog_axis_hires_loop(const struct device *dev)
 		if (axis_cfg->invert_input) {
 			raw_val *= -1;
 		}
+		axis_data->last_raw = raw_val;
 
 		if (data->raw_data_cb != NULL) {
 			data->raw_data_cb(dev, i, raw_val);
@@ -450,7 +551,7 @@ static void analog_axis_hires_loop(const struct device *dev)
 		// 	i, cal->in_deadzone, cal->in_min, cal->in_max, calib_state->calib_cnt);
 
 		bool outside_deadzone = false;
-		if (axis_cfg->curve_exp_pct > 100U) {
+		if (tune->curve_exp_pct > 100U) {
 			out = analog_axis_hires_out_curved(dev, i, raw_val, &outside_deadzone);
 		} else if (cal->in_deadzone > 0) {
 			out = analog_axis_hires_out_deadzone(dev, i, raw_val);
@@ -458,12 +559,12 @@ static void analog_axis_hires_loop(const struct device *dev)
 			out = analog_axis_hires_out_linear(dev, i, raw_val);
 		}
 
-		out = CLAMP(out, axis_cfg->out_min, axis_cfg->out_max);
+		out = CLAMP(out, tune->out_min, tune->out_max);
 		// LOG_DBG("%s: ch %d: out: %d clamp min: %d max: %d", dev->name, i, 
-		// 	out, axis_cfg->out_min, axis_cfg->out_max);
+		// 	out, tune->out_min, tune->out_max);
 
-		if (axis_cfg->invert_output) {
-			out = axis_cfg->out_min + axis_cfg->out_max - out;
+		if (tune->invert_output) {
+			out = tune->out_min + tune->out_max - out;
 		}
 
 		if (axis_cfg->skip_change_comparator) {
@@ -731,6 +832,9 @@ static void analog_axis_hires_reset_calib_state(const struct device *dev, bool f
 		struct analog_axis_hires_calib_state *calib_state = &axis_data->calib_state;
 
 		if (calib_state->calibrated || force) {
+			if (calib_state->history != NULL) {
+				free(calib_state->history);
+			}
 			calib_state->calibrated = false;
 			calib_state->calib_cnt = 0;
 			calib_state->min = INT32_MAX;
@@ -906,6 +1010,14 @@ static int analog_axis_hires_pm_action(const struct device *dev,
 		.in_deadzone = (int32_t)DT_PROP(node_id, in_deadzone), \
 	}
 
+#define ANALOG_AXIS_CHANNEL_TUNE_DEF(node_id) \
+	{ \
+		.out_min = (int32_t)DT_PROP(node_id, out_min), \
+		.out_max = (int32_t)DT_PROP(node_id, out_max), \
+		.curve_exp_pct = DT_PROP_OR(node_id, curve_exp_pct, 100), \
+		.invert_output = DT_PROP(node_id, invert_output), \
+	}
+
 #define ANALOG_AXIS_INIT(inst)									\
 	static const struct analog_axis_hires_channel_config analog_axis_hires_channel_cfg_##inst[] = {	\
 		DT_INST_FOREACH_CHILD_STATUS_OKAY_SEP(inst, ANALOG_AXIS_CHANNEL_CFG_DEF, (,))	\
@@ -914,10 +1026,22 @@ static int analog_axis_hires_pm_action(const struct device *dev,
 	static struct analog_axis_hires_channel_data							\
 		analog_axis_hires_channel_data_##inst[ARRAY_SIZE(analog_axis_hires_channel_cfg_##inst)];	\
 												\
+	static const struct analog_axis_hires_calibration						\
+		analog_axis_hires_default_cal_##inst[ARRAY_SIZE(analog_axis_hires_channel_cfg_##inst)] = {	\
+			DT_INST_FOREACH_CHILD_STATUS_OKAY_SEP(					\
+				inst, ANALOG_AXIS_CHANNEL_CAL_DEF, (,))				\
+		};										\
+												\
 	static struct analog_axis_hires_calibration							\
 		analog_axis_hires_calibration_##inst[ARRAY_SIZE(analog_axis_hires_channel_cfg_##inst)] = {	\
 			DT_INST_FOREACH_CHILD_STATUS_OKAY_SEP(					\
 				inst, ANALOG_AXIS_CHANNEL_CAL_DEF, (,))				\
+		};										\
+												\
+	static struct analog_axis_hires_tuning								\
+		analog_axis_hires_tuning_##inst[ARRAY_SIZE(analog_axis_hires_channel_cfg_##inst)] = {	\
+			DT_INST_FOREACH_CHILD_STATUS_OKAY_SEP(					\
+				inst, ANALOG_AXIS_CHANNEL_TUNE_DEF, (,))			\
 		};										\
 												\
 	static const uint32_t analog_axis_hires_downshift_##inst[] =			\
@@ -934,6 +1058,8 @@ static int analog_axis_hires_pm_action(const struct device *dev,
 		.channel_cfg = analog_axis_hires_channel_cfg_##inst,					\
 		.channel_data = analog_axis_hires_channel_data_##inst,					\
 		.calibration = analog_axis_hires_calibration_##inst,					\
+		.default_calibration = analog_axis_hires_default_cal_##inst,				\
+		.tuning = analog_axis_hires_tuning_##inst,						\
 		.num_channels = ARRAY_SIZE(analog_axis_hires_channel_cfg_##inst),			\
 	};											\
 												\

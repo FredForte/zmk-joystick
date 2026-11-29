@@ -73,7 +73,8 @@ Both drivers feel identical in cursor and scroll response on a `nice!nano v2`. P
 | :--- | :--- | :--- |
 | **Best for** | Wireless / battery builds and minimal setup | Wired builds or explicit millivolt tuning |
 | **Calibration** | Auto-calibrates resting center on boot (`in-calib-cycle = <50>`) | Manual (`mv-mid`, `mv-min-max`, `mv-deadzone` in mV) |
-| **Response curve** | Configurable nonlinear curve (`curve-exp-pct`, default `250`) + sub-pixel accumulator | Linear only |
+| **Response curve** | Configurable nonlinear curve (`curve-exp-pct`, default `300` cubic) + sub-pixel accumulator | Linear only |
+| **Live runtime tuning** | Built-in USB Serial Shell (`js` commands) + [WebSerial Visual Tuner](docs/index.html) + NVS flash save | Compile-time `.overlay` only |
 | **Power draw** | Dynamic poll downshift (`10 ms -> 30 ms -> 100 ms` when idle) + optional GPIO power gating | Constant polling rate (`100 Hz`) |
 | **`west.yml` modules** | Single module (`FredForte/zmk-joystick` only) | Two modules (`badjeff/zmk-analog-input-driver` + `FredForte/zmk-joystick`) |
 | **nRF52840 note** | Bundled copy fixes upstream's 32-bit buffer mismatch for 12-bit SAADC and signed `invert-output` | Works directly on 12-bit SAADC |

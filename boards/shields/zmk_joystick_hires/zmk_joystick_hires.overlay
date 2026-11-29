@@ -16,6 +16,7 @@
     chosen {
         zmk,kscan = &kscan0;
         zmk,battery = &vbatt_no_os;
+        zephyr,shell-uart = &zmk_joystick_tuner_uart;
     };
 
     vbatt_no_os: vbatt_no_os {
@@ -28,6 +29,12 @@
         input-gpios
             = <&pro_micro 18 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>
             ;
+    };
+};
+
+&zephyr_udc0 {
+    zmk_joystick_tuner_uart: zmk_joystick_tuner_uart {
+        compatible = "zephyr,cdc-acm-uart";
     };
 };
 
@@ -79,9 +86,9 @@
             in-max = <3654>;
             in-deadzone = <75>;
             in-calib-cycle = <50>;
-            curve-exp-pct = <250>;
-            out-min = <(-25)>;
-            out-max = <25>;
+            curve-exp-pct = <300>;
+            out-min = <(-15)>;
+            out-max = <15>;
             invert-output;
             skip-change-comparator;
             zephyr,axis-type = <INPUT_EV_REL>;
@@ -94,9 +101,9 @@
             in-max = <3654>;
             in-deadzone = <75>;
             in-calib-cycle = <50>;
-            curve-exp-pct = <250>;
-            out-min = <(-25)>;
-            out-max = <25>;
+            curve-exp-pct = <300>;
+            out-min = <(-15)>;
+            out-max = <15>;
             invert-output;
             skip-change-comparator;
             zephyr,axis-type = <INPUT_EV_REL>;
