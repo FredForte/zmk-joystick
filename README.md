@@ -74,7 +74,7 @@ Both drivers feel identical in cursor and scroll response on a `nice!nano v2`. P
 | **Best for** | Wireless / battery builds and minimal setup | Wired builds or explicit millivolt tuning |
 | **Calibration** | Auto-calibrates resting center on boot (`in-calib-cycle = <50>`) | Manual (`mv-mid`, `mv-min-max`, `mv-deadzone` in mV) |
 | **Response curve** | Configurable nonlinear curve (`curve-exp-pct`, default `300` cubic) + sub-pixel accumulator | Linear only |
-| **Live runtime tuning** | Built-in USB Serial Shell (`js` commands) + [WebSerial Visual Tuner](docs/index.html) + NVS flash save | Compile-time `.overlay` only |
+| **Live runtime tuning** | Built-in USB Serial Shell (`js` commands) + [WebSerial Tuner](https://fredforte.github.io/zmk-joystick/) + NVS flash save | Compile-time `.overlay` only |
 | **Power draw** | Dynamic poll downshift (`10 ms -> 30 ms -> 100 ms` when idle) + optional GPIO power gating | Constant polling rate (`100 Hz`) |
 | **`west.yml` modules** | Single module (`FredForte/zmk-joystick` only) | Two modules (`badjeff/zmk-analog-input-driver` + `FredForte/zmk-joystick`) |
 | **nRF52840 note** | Bundled copy fixes upstream's 32-bit buffer mismatch for 12-bit SAADC and signed `invert-output` | Works directly on 12-bit SAADC |
@@ -158,9 +158,11 @@ The standalone `zmk_joystick` shield uses ZMK Input Processors on Layer 1 (`scro
 
 On a full keyboard, bind any key to `&mo <layer>` and attach a `scroller` child node to `&joystick_listener` with `layers = <<layer>>;`. Increase the divisor in `&zip_scroll_scaler 1 128` (e.g. `1 180`) for slower scrolling, decrease it (e.g. `1 64`) for faster scrolling, or drop `INPUT_TRANSFORM_Y_INVERT` for natural scroll direction.
 
-## Calibration
+## Calibration & Tuning
 
-`zmk-analog-input-driver` converts raw SAADC samples into millivolts (`0`..`3300 mV` at 3.3V) and computes per sample:
+**`hires` driver (`zmk_joystick_hires`):** Auto-calibrates resting center on boot and supports live tuning over USB in Chrome/Edge via the [WebSerial Tuner](https://fredforte.github.io/zmk-joystick/) (`out-max`, `curve-exp-pct`, `in-deadzone`, axis inversion, and NVS flash save without reflashing).
+
+**`analog-input` driver (`zmk_joystick`):** Converts raw SAADC samples into millivolts (`0`..`3300 mV` at 3.3V) and computes per sample:
 
 ```text
 v = mv - mv-mid
