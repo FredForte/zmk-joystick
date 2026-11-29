@@ -1,5 +1,5 @@
 include:
-  - board: nice_nano_v2
+  - board: nice_nano//zmk
     shield: zmk_joystick
     # Uncomment to test the locally patched analog-axis-hires driver instead:
     # shield: zmk_joystick_hires

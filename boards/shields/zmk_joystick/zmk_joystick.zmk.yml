@@ -3,7 +3,7 @@ id: zmk_joystick
 name: ZMK Joystick
 type: shield
 url: https://github.com/FredForte/zmk-joystick
-requires: [nice_nano_v2]
+requires: [pro_micro]
 features:
   - keys
   - pointer

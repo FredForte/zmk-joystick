@@ -3,6 +3,6 @@ id: zmk_joystick_hires_peripheral
 name: ZMK Joystick HiRes Add-on (Split Peripheral Sensor)
 type: shield
 url: https://github.com/FredForte/zmk-joystick
-requires: [nice_nano_v2]
+requires: [pro_micro]
 features:
   - pointer

@@ -14,6 +14,6 @@ on:
 
 jobs:
   build:
-    uses: zmkfirmware/zmk/.github/workflows/build-user-config.yml@v0.3
+    uses: zmkfirmware/zmk/.github/workflows/build-user-config.yml@main
     with:
       build_matrix_path: ${{ inputs.driver == 'hires' && '.github/build-hires.yaml' || 'build.yaml' }}
