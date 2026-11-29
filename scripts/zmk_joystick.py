@@ -580,17 +580,38 @@ def inspect_repo(target: Path, offline: bool = False) -> dict[str, Any]:
         )
 
     zmk_rev = west_info["zmk_revision"]
-    if zmk_rev == "main" or wf_ref == "main":
+    nice_nano_v03_boards = {"nice_nano_v2"}
+    nice_nano_main_boards = {"nice_nano//zmk", "nice_nano@2.0.0//zmk", "nice_nano@1.0.0//zmk"}
+    all_nice_nano_boards = nice_nano_v03_boards | nice_nano_main_boards | {"nice_nano"}
+
+    boards_in_build = {e.get("board", "") for e in build_entries if "settings_reset" not in e.get("shield", "").split()}
+    if (zmk_rev == "main" or wf_ref == "main") and (boards_in_build & nice_nano_v03_boards):
         warnings.append(
             {
                 "code": "UNPINNED_ZMK_MAIN",
                 "message": (
-                    f"ZMK is tracking 'main' (west.yml={zmk_rev}, workflow={wf_ref}), which uses Zephyr 4.1 HWMv2 "
-                    "where nice_nano_v2 was renamed to nice_nano. Pin to 'v0.3' (via --pin-zmk v0.3) for tested stability."
+                    f"ZMK is tracking 'main' (west.yml={zmk_rev}, workflow={wf_ref}) which uses Zephyr 4.1 HWMv2 "
+                    "board name 'nice_nano//zmk', while build.yaml uses 'nice_nano_v2'. "
+                    "Pass --zmk-version v0.3 to pin ZMK to v0.3, or --zmk-version main to migrate build.yaml to nice_nano//zmk."
                 ),
             }
         )
-        recommended_actions.append("Pin ZMK to v0.3 in config/west.yml and .github/workflows/build.yml (--pin-zmk v0.3).")
+        recommended_actions.append(
+            "Align ZMK version and board name: pass --zmk-version v0.3 (nice_nano_v2) or --zmk-version main (nice_nano//zmk)."
+        )
+    elif (zmk_rev == "v0.3" or wf_ref == "v0.3") and (boards_in_build & nice_nano_main_boards):
+        warnings.append(
+            {
+                "code": "BOARD_ZMK_VERSION_MISMATCH",
+                "message": (
+                    f"ZMK is pinned to 'v0.3' (west.yml={zmk_rev}, workflow={wf_ref}), while build.yaml uses Zephyr 4.1 "
+                    "board name 'nice_nano//zmk'. Pass --zmk-version main to upgrade ZMK to main, or --zmk-version v0.3 to use nice_nano_v2."
+                ),
+            }
+        )
+        recommended_actions.append(
+            "Align ZMK version and board name: pass --zmk-version main (nice_nano//zmk) or --zmk-version v0.3 (nice_nano_v2)."
+        )
 
     is_self_module = (target / "boards" / "shields" / "zmk_joystick_addon").is_dir()
     if not west_info["has_zmk_joystick"] and not is_self_module:
@@ -640,12 +661,12 @@ def inspect_repo(target: Path, offline: bool = False) -> dict[str, Any]:
             else:
                 available_ains.append(info)
 
-        is_nice_nano_v2 = board in ("nice_nano_v2", "nice_nano", "nice_nano//zmk")
+        is_nice_nano_v2 = board in all_nice_nano_boards
         if board and not is_nice_nano_v2:
             warnings.append(
                 {
                     "code": "NON_NICE_NANO_BOARD",
-                    "message": f"Target #{idx} uses board '{board}'. zmk-joystick pinouts and vbatt_no_os target nice_nano_v2 (nRF52840).",
+                    "message": f"Target #{idx} uses board '{board}'. zmk-joystick pinouts and vbatt_no_os target nice_nano_v2 / nice_nano//zmk (nRF52840).",
                 }
             )
 
@@ -781,15 +802,26 @@ def patch_west_yml_text(
 def patch_build_yaml_text(
     text: str,
     shield_additions: dict[str, list[str]],
+    target_board: str | None = None,
 ) -> str:
     """
-    Append add-on shield tokens to matching `shield:` lines in build.yaml.
-    `shield_additions` maps a primary shield token (e.g. 'lily58_left') to the
-    list of add-on shield names to ensure (e.g. ['zmk_joystick_addon', 'zmk_joystick_central']).
+    Append add-on shield tokens to matching `shield:` lines in build.yaml,
+    and optionally normalize nice!nano board identifiers for ZMK v0.3 (`nice_nano_v2`)
+    vs ZMK main / Zephyr 4.1 (`nice_nano//zmk`).
     """
+    nice_nano_aliases = {"nice_nano_v2", "nice_nano", "nice_nano//zmk", "nice_nano@2.0.0//zmk"}
     lines = text.splitlines()
     out: list[str] = []
     for line in lines:
+        if target_board:
+            mb = re.match(r"^(\s*(?:-\s+)?board\s*:\s*)(.+?)(\s*(?:#.*)?)$", line)
+            if mb:
+                bprefix, braw, bsuffix = mb.group(1), mb.group(2).strip(), mb.group(3)
+                bquoted = braw.startswith('"') and braw.endswith('"')
+                bval = braw.strip('"').strip("'")
+                if bval in nice_nano_aliases:
+                    new_bval = f'"{target_board}"' if bquoted else target_board
+                    line = f"{bprefix}{new_bval}{bsuffix}"
         m = re.match(r"^(\s*(?:-\s+)?shield\s*:\s*)(.+?)(\s*(?:#.*)?)$", line)
         if m:
             prefix, raw_val, suffix = m.group(1), m.group(2).strip(), m.group(3)
@@ -847,16 +879,16 @@ def build_overlay_override_block(
                             [
                                 f"    channel@{ch} {{",
                                 f"        reg = <{ch}>;",
-                                '        zephyr,gain = "ADC_GAIN_1_6";',
-                                '        zephyr,reference = "ADC_REF_INTERNAL";',
-                                "        zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;",
+                                '        zephyr,gain = "ADC_GAIN_1_4";',
+                                '        zephyr,reference = "ADC_REF_VDD_1_4";',
+                                "        zephyr,acquisition-time = <ADC_ACQ_TIME(ADC_ACQ_TIME_MICROSECONDS, 40)>;",
                                 f"        zephyr,input-positive = <NRF_SAADC_AIN{ch}>;",
                                 "        zephyr,resolution = <12>;",
                                 "    };",
                             ]
                         )
                     )
-                parts.append("&adc {\n" + "\n\n".join(ch_blocks) + "\n};")
+                parts.append("#include <zephyr/dt-bindings/adc/adc.h>\n\n&adc {\n" + "\n\n".join(ch_blocks) + "\n};")
 
             x_lines = [
                 "&x_ch {",
@@ -1024,12 +1056,20 @@ def apply_config(
     scroll_divisor: int = 128,
     invert_scroll_y: bool = True,
     pin_zmk: str | None = None,
+    zmk_version: str | None = None,
     dry_run: bool = False,
     force: bool = False,
     offline: bool = False,
 ) -> dict[str, Any]:
     if driver not in ("analog-input", "hires"):
         return {"ok": False, "applied": False, "error": f"Unknown driver: {driver}"}
+
+    effective_zmk_rev = zmk_version or pin_zmk
+    target_board: str | None = None
+    if effective_zmk_rev == "main":
+        target_board = "nice_nano//zmk"
+    elif effective_zmk_rev == "v0.3":
+        target_board = "nice_nano_v2"
 
     addon_shield = "zmk_joystick_hires_addon" if driver == "hires" else "zmk_joystick_addon"
     periph_shield = "zmk_joystick_hires_peripheral" if driver == "hires" else "zmk_joystick_peripheral"
@@ -1165,20 +1205,20 @@ def apply_config(
     old_west = west_path.read_text(encoding="utf-8")
     new_west = patch_west_yml_text(
         old_west,
-        pin_zmk=pin_zmk,
+        pin_zmk=effective_zmk_rev,
         include_analog_input_driver=(driver == "analog-input"),
     )
     if new_west != old_west:
         planned_edits[west_path] = (old_west, new_west)
 
-    # 2. .github/workflows/build.yml (only when --pin-zmk is given)
-    if pin_zmk:
+    # 2. .github/workflows/build.yml (only when --zmk-version or --pin-zmk is given)
+    if effective_zmk_rev:
         wf_path = target / ".github" / "workflows" / "build.yml"
         if wf_path.exists():
             old_wf = wf_path.read_text(encoding="utf-8")
             new_wf = re.sub(
                 r"(zmkfirmware/zmk/\.github/workflows/build-user-config\.yml@)[^\s\"']+",
-                rf"\g<1>{pin_zmk}",
+                rf"\g<1>{effective_zmk_rev}",
                 old_wf,
             )
             if new_wf != old_wf:
@@ -1187,7 +1227,7 @@ def apply_config(
     # 3. build.yaml
     build_path = target / "build.yaml"
     old_build = build_path.read_text(encoding="utf-8")
-    new_build = patch_build_yaml_text(old_build, shield_additions)
+    new_build = patch_build_yaml_text(old_build, shield_additions, target_board=target_board)
     if new_build != old_build:
         planned_edits[build_path] = (old_build, new_build)
 
@@ -1336,6 +1376,7 @@ def apply_config(
         "dry_run": dry_run,
         "applied": not dry_run,
         "driver": driver,
+        "zmk_version": effective_zmk_rev or report["zmk"]["west_yml"].get("zmk_revision"),
         "mode": resolved_mode,
         "second_role": second_role if resolved_mode == "split-dual" else None,
         "shield_additions": shield_additions,
@@ -1513,11 +1554,14 @@ def run_interactive_setup(target: Path, offline: bool = False) -> int:
             input("Role for 2nd (peripheral) joystick [scroll / precision / cursor] (scroll): ").strip() or "scroll"
         )
 
-    pin_zmk: str | None = None
-    if report["zmk"]["west_yml"].get("zmk_revision") == "main":
-        ans = input("ZMK is unpinned on 'main'. Pin to v0.3? [Y/n]: ").strip().lower()
-        if ans in ("", "y", "yes"):
-            pin_zmk = "v0.3"
+    current_zmk = report["zmk"]["west_yml"].get("zmk_revision") or "v0.3"
+    default_zmk = "main" if current_zmk == "main" else "v0.3"
+    print()
+    print(c_bold("ZMK version options:"))
+    print("  1. v0.3 - Stable tagged release (Zephyr 3.5, board: nice_nano_v2)")
+    print("  2. main - Latest ZMK main (Zephyr 4.1 HWMv2, board: nice_nano//zmk)")
+    zmk_raw = input(f"ZMK version [v0.3 / main] ({default_zmk}): ").strip().lower() or default_zmk
+    zmk_version = "main" if zmk_raw in ("2", "main") else "v0.3"
 
     x_adc = int(input("X-axis SAADC channel [5=P0.29, 7=P0.31, 0=P0.02] (5): ").strip() or "5")
     y_adc = int(input("Y-axis SAADC channel [5=P0.29, 7=P0.31, 0=P0.02] (7): ").strip() or "7")
@@ -1543,7 +1587,7 @@ def run_interactive_setup(target: Path, offline: bool = False) -> int:
         p_y_adc=p_y_adc,
         second_role=second_role,
         scroll_layer=scroll_layer,
-        pin_zmk=pin_zmk,
+        zmk_version=zmk_version,
         dry_run=True,
         offline=offline,
     )
@@ -1575,7 +1619,7 @@ def run_interactive_setup(target: Path, offline: bool = False) -> int:
             p_y_adc=p_y_adc,
             second_role=second_role,
             scroll_layer=scroll_layer,
-            pin_zmk=pin_zmk,
+            zmk_version=zmk_version,
             dry_run=False,
             offline=offline,
         )
@@ -1668,7 +1712,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=True,
         help="Invert vertical scroll direction (default: true).",
     )
-    p_apply.add_argument("--pin-zmk", default=None, help="Pin ZMK revision in west.yml and build.yml (e.g. v0.3).")
+    p_apply.add_argument(
+        "--zmk-version",
+        choices=["v0.3", "main"],
+        default=None,
+        help="Target ZMK version: 'v0.3' (nice_nano_v2) or 'main' (Zephyr 4.1 / nice_nano//zmk). Updates west.yml, build.yml, and build.yaml board name.",
+    )
+    p_apply.add_argument("--pin-zmk", default=None, help="Alias for pinning ZMK revision in west.yml and build.yml (e.g. v0.3 or main).")
     p_apply.add_argument("--dry-run", action="store_true", help="Show planned diffs without modifying files.")
     p_apply.add_argument("--force", action="store_true", help="Apply even if pin conflicts or warnings exist.")
     p_apply.add_argument("--offline", action="store_true", help="Skip GitHub upstream shield lookups.")
@@ -1725,6 +1775,7 @@ def main(argv: list[str] | None = None) -> int:
             scroll_divisor=args.scroll_divisor,
             invert_scroll_y=args.invert_scroll_y,
             pin_zmk=args.pin_zmk,
+            zmk_version=args.zmk_version,
             dry_run=args.dry_run,
             force=args.force,
             offline=args.offline,

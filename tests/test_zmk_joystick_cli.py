@@ -354,9 +354,13 @@ class TestZmkJoystickCli(unittest.TestCase):
             west_txt = (repo / "config" / "west.yml").read_text()
             self.assertIn("zmk-joystick", west_txt)
             self.assertNotIn("zmk-analog-input-driver", west_txt)
-            # Overlay emits channel@0 node and hires properties
+            # Overlay emits ratiometric channel@0 node and hires properties
             ov_txt = (repo / "config" / "custom_pad.overlay").read_text()
+            self.assertIn("#include <zephyr/dt-bindings/adc/adc.h>", ov_txt)
             self.assertIn("channel@0 {", ov_txt)
+            self.assertIn('zephyr,reference = "ADC_REF_VDD_1_4";', ov_txt)
+            self.assertIn('zephyr,gain = "ADC_GAIN_1_4";', ov_txt)
+            self.assertIn("ADC_ACQ_TIME(ADC_ACQ_TIME_MICROSECONDS, 40)", ov_txt)
             self.assertIn("NRF_SAADC_AIN0", ov_txt)
             self.assertIn("in-deadzone = <90>;", ov_txt)
             self.assertIn("curve-exp-pct = <300>;", ov_txt)
@@ -398,6 +402,56 @@ class TestZmkJoystickCli(unittest.TestCase):
             val = run_cli("validate", "--target", str(repo), "--offline", "--json")
             self.assertEqual(val.returncode, 0, val.stdout + val.stderr)
             self.assertTrue(json.loads(val.stdout)["ok"])
+
+    def test_zmk_version_switch_main_and_v03(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = create_mock_repo(
+                Path(tmp),
+                build_yaml="include:\n  - board: nice_nano_v2\n    shield: my_pad\n",
+                zmk_rev="v0.3",
+                overlays={
+                    "boards/shields/my_pad/my_pad.overlay": """
+/ {
+    kscan0: kscan {
+        row-gpios = <&pro_micro 4 GPIO_ACTIVE_HIGH>;
+        col-gpios = <&pro_micro 6 GPIO_ACTIVE_HIGH>;
+    };
+};
+"""
+                },
+            )
+            # Switch to ZMK main (Zephyr 4.1 -> nice_nano//zmk)
+            to_main = run_cli(
+                "apply", "--target", str(repo), "--driver", "hires", "--zmk-version", "main", "--offline", "--json"
+            )
+            self.assertEqual(to_main.returncode, 0, to_main.stdout + to_main.stderr)
+            self.assertIn("revision: main", (repo / "config" / "west.yml").read_text())
+            self.assertIn("build-user-config.yml@main", (repo / ".github" / "workflows" / "build.yml").read_text())
+            self.assertIn("board: nice_nano//zmk", (repo / "build.yaml").read_text())
+            self.assertIn("my_pad zmk_joystick_hires_addon", (repo / "build.yaml").read_text())
+
+            # Validate passes with zero errors and zero warnings
+            val_main = run_cli("validate", "--target", str(repo), "--offline", "--json")
+            self.assertEqual(val_main.returncode, 0, val_main.stdout + val_main.stderr)
+            vm_data = json.loads(val_main.stdout)
+            self.assertTrue(vm_data["ok"])
+            self.assertEqual(vm_data["errors"], [])
+            self.assertEqual(vm_data["warnings"], [])
+
+            # Switch back to ZMK v0.3 (nice_nano_v2)
+            to_v03 = run_cli(
+                "apply", "--target", str(repo), "--driver", "hires", "--zmk-version", "v0.3", "--offline", "--json"
+            )
+            self.assertEqual(to_v03.returncode, 0, to_v03.stdout + to_v03.stderr)
+            self.assertIn("revision: v0.3", (repo / "config" / "west.yml").read_text())
+            self.assertIn("build-user-config.yml@v0.3", (repo / ".github" / "workflows" / "build.yml").read_text())
+            self.assertIn("board: nice_nano_v2", (repo / "build.yaml").read_text())
+
+            val_v03 = run_cli("validate", "--target", str(repo), "--offline", "--json")
+            self.assertEqual(val_v03.returncode, 0, val_v03.stdout + val_v03.stderr)
+            v03_data = json.loads(val_v03.stdout)
+            self.assertTrue(v03_data["ok"])
+            self.assertEqual(v03_data["warnings"], [])
 
 
 if __name__ == "__main__":

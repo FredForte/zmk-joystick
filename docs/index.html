@@ -727,6 +727,38 @@
     gap: 6px;
   }
 
+  .zmk-switch {
+    display: inline-flex;
+    padding: 2px;
+    background: var(--surface-inset);
+    border: 1px solid var(--beerus);
+    border-radius: var(--radius-ctrl);
+    gap: 2px;
+  }
+
+  .zmk-switch button.zmk-btn {
+    height: 22px;
+    padding: 0 8px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--trunks);
+    background: transparent;
+  }
+
+  .zmk-switch button.zmk-btn:hover:not(:disabled) {
+    color: var(--bulma);
+    background: var(--heles);
+    border-color: transparent;
+  }
+
+  .zmk-switch button.zmk-btn.active {
+    background: var(--surface-panel);
+    border-color: var(--beerus-strong);
+    color: var(--bulma);
+  }
+
   button.mini-btn {
     height: 24px;
     padding: 0 9px;
@@ -878,8 +910,8 @@
             <canvas id="padCanvas" width="320" height="320"></canvas>
           </div>
           <div class="telemetry-row">
-            <div class="metric"><span>Raw X</span><strong id="rawX">1877</strong></div>
-            <div class="metric"><span>Raw Y</span><strong id="rawY">1877</strong></div>
+            <div class="metric"><span>Raw X</span><strong id="rawX">2048</strong></div>
+            <div class="metric"><span>Raw Y</span><strong id="rawY">2048</strong></div>
             <div class="metric"><span>Out dX</span><strong id="outX">0</strong></div>
             <div class="metric"><span>Out dY</span><strong id="outY">0</strong></div>
           </div>
@@ -975,18 +1007,25 @@
     </aside>
   </main>
 
-  <!-- Bottom Collapsible Utility Drawer (Devicetree / Serial Console) -->
+  <!-- Bottom Collapsible Utility Drawer (Devicetree / ZMK Config / Serial Console) -->
   <section class="drawer-shell">
     <div class="drawer-bar">
       <div class="tab-group" role="tablist">
         <button class="tab-btn" data-tab="overlay" role="tab" aria-selected="false">
           Devicetree <span class="tab-badge">.overlay</span>
         </button>
+        <button class="tab-btn" data-tab="zmk" role="tab" aria-selected="false">
+          ZMK Config <span class="tab-badge" id="zmkTabBadge">v0.3</span>
+        </button>
         <button class="tab-btn" data-tab="console" role="tab" aria-selected="false">
           Serial Console <span class="tab-badge">js</span>
         </button>
       </div>
       <div class="drawer-tools">
+        <div class="zmk-switch" role="group" aria-label="Target ZMK version">
+          <button class="zmk-btn active" data-zmk="v0.3" title="ZMK v0.3 (Zephyr 3.5)">ZMK v0.3</button>
+          <button class="zmk-btn" data-zmk="main" title="ZMK main (Zephyr 4.1)">ZMK main</button>
+        </div>
         <button id="copyBtn" class="mini-btn">Copy .overlay</button>
         <button id="toggleDrawerBtn" class="mini-btn" aria-expanded="false">Expand</button>
       </div>
@@ -995,6 +1034,9 @@
     <div id="drawerBody" class="drawer-body">
       <div id="panel-overlay" class="tab-panel">
         <pre id="dtsOutput"></pre>
+      </div>
+      <div id="panel-zmk" class="tab-panel">
+        <pre id="zmkOutput"></pre>
       </div>
       <div id="panel-console" class="tab-panel">
         <pre id="log">Not connected. Connect an nRF52840 board running zmk_joystick_hires to inspect live traffic.</pre>
@@ -1017,9 +1059,9 @@
   const state = {
     connected: false,
     inMin: [100, 100],
-    inMax: [3654, 3654],
-    rawX: 1877,
-    rawY: 1877,
+    inMax: [3995, 3995],
+    rawX: 2048,
+    rawY: 2048,
     outX: 0,
     outY: 0,
     outMax: 15,
@@ -1027,6 +1069,7 @@
     deadzone: 75,
     invX: true,
     invY: true,
+    zmkVersion: "v0.3",
     demoDragging: false,
     drawerOpen: false,
     activeTab: "overlay",
@@ -1346,8 +1389,10 @@
   function updateDts() {
     const invXLine = state.invX ? "    invert-output;\n" : "    /delete-property/ invert-output;\n";
     const invYLine = state.invY ? "    invert-output;\n" : "    /delete-property/ invert-output;\n";
+    const verNote = state.zmkVersion === "main" ? "ZMK main (Zephyr 4.1)" : "ZMK v0.3 (Zephyr 3.5)";
     el("dtsOutput").textContent =
-`&x_ch {
+`/* Target: ${verNote} — ratiometric 12-bit SAADC (0..4095) */
+&x_ch {
     in-deadzone = <${state.deadzone}>;
     curve-exp-pct = <${state.curve}>;
     out-min = <(-${state.outMax})>;
@@ -1360,12 +1405,49 @@ ${invXLine}};
     out-min = <(-${state.outMax})>;
     out-max = <${state.outMax}>;
 ${invYLine}};`;
+
+    const isMain = state.zmkVersion === "main";
+    const boardId = isMain ? "nice_nano//zmk" : "nice_nano_v2";
+    const rev = isMain ? "main" : "v0.3";
+    const invFlags = `${state.invX ? "--invert-x" : "--no-invert-x"} ${state.invY ? "--invert-y" : "--no-invert-y"}`;
+    el("zmkOutput").textContent =
+`# config/west.yml (ZMK ${rev} — ${isMain ? "Zephyr 4.1 HWMv2" : "Zephyr 3.5"})
+manifest:
+  remotes:
+    - name: zmkfirmware
+      url-base: https://github.com/zmkfirmware
+    - name: fredforte
+      url-base: https://github.com/FredForte
+  projects:
+    - name: zmk
+      remote: zmkfirmware
+      revision: ${rev}
+      import: app/west.yml
+    - name: zmk-joystick
+      remote: fredforte
+      revision: main
+  self:
+    path: config
+
+# build.yaml
+include:
+  - board: ${boardId}
+    shield: zmk_joystick_hires
+
+# CLI command (applies your live parameters to an existing ZMK config)
+python3 scripts/zmk_joystick.py apply --driver hires --zmk-version ${rev} \\
+  --hires-out-max ${state.outMax} --hires-curve ${state.curve} --hires-deadzone ${state.deadzone} ${invFlags}`;
   }
 
   function syncDrawerUI() {
     el("drawerBody").classList.toggle("open", state.drawerOpen);
     el("toggleDrawerBtn").textContent = state.drawerOpen ? "Collapse" : "Expand";
     el("toggleDrawerBtn").setAttribute("aria-expanded", String(state.drawerOpen));
+    el("zmkTabBadge").textContent = state.zmkVersion;
+    el("copyBtn").textContent = state.activeTab === "zmk" ? "Copy Config" : "Copy .overlay";
+    document.querySelectorAll(".zmk-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.zmk === state.zmkVersion);
+    });
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       const active = state.drawerOpen && btn.dataset.tab === state.activeTab;
       btn.classList.toggle("active", active);
@@ -1426,6 +1508,17 @@ ${invYLine}};`;
         state.drawerOpen = true;
       }
       syncDrawerUI();
+    });
+  });
+
+  document.querySelectorAll(".zmk-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.zmkVersion = btn.dataset.zmk;
+      state.activeTab = "zmk";
+      state.drawerOpen = true;
+      updateDts();
+      syncDrawerUI();
+      showToast(`Export target set to ZMK ${state.zmkVersion}`);
     });
   });
 
@@ -1634,8 +1727,10 @@ ${invYLine}};`;
   el("resetBtn").addEventListener("click", () => sendCmd("js reset"));
 
   el("copyBtn").addEventListener("click", async () => {
-    await navigator.clipboard.writeText(el("dtsOutput").textContent);
-    showToast("Copied .overlay snippet to clipboard");
+    const isZmk = state.activeTab === "zmk";
+    const text = isZmk ? el("zmkOutput").textContent : el("dtsOutput").textContent;
+    await navigator.clipboard.writeText(text);
+    showToast(isZmk ? `Copied ZMK ${state.zmkVersion} config to clipboard` : "Copied .overlay snippet to clipboard");
   });
 
   // Demo mode dragging on 2D Pad

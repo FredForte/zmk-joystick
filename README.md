@@ -77,7 +77,7 @@ Both drivers feel identical in cursor and scroll response on a `nice!nano v2`. P
 | **Live runtime tuning** | Built-in USB Serial Shell (`js` commands) + [WebSerial Tuner](https://fredforte.github.io/zmk-joystick/) + NVS flash save | Compile-time `.overlay` only |
 | **Power draw** | Dynamic poll downshift (`10 ms -> 30 ms -> 100 ms` when idle) + optional GPIO power gating | Constant polling rate (`100 Hz`) |
 | **`west.yml` modules** | Single module (`FredForte/zmk-joystick` only) | Two modules (`badjeff/zmk-analog-input-driver` + `FredForte/zmk-joystick`) |
-| **nRF52840 note** | Bundled copy fixes upstream's 32-bit buffer mismatch for 12-bit SAADC and signed `invert-output` | Works directly on 12-bit SAADC |
+| **nRF52840 note** | Bundled copy fixes 16-bit SAADC buffer unpacking + signed `invert-output`, and uses ratiometric `VDD/4` + `40 us` sampling to cut power-rail jitter | Works directly on 12-bit SAADC |
 
 ## Adding to an Existing ZMK Config
 
@@ -110,7 +110,7 @@ python3 scripts/zmk_joystick.py validate --target /path/to/zmk-config --json
 
 ### Option 2: Manual Setup
 
-1. Add both modules to `config/west.yml` (pin ZMK to `v0.3`, since `main` moved to Zephyr 4.1 HWMv2 and renamed `nice_nano_v2`):
+1. Add the required module(s) to `config/west.yml`. Both ZMK **`v0.3`** (`board: nice_nano_v2`, Zephyr 3.5) and ZMK **`main`** (`board: nice_nano//zmk`, Zephyr 4.1 HWMv2) are supported and hardware-verified (or pass `--zmk-version v0.3|main` to `scripts/zmk_joystick.py`):
 
 ```yaml
 manifest:

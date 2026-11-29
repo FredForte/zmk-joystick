@@ -3,6 +3,6 @@ id: zmk_joystick_addon
 name: ZMK Joystick Add-on (Unibody / Split Central)
 type: shield
 url: https://github.com/FredForte/zmk-joystick
-requires: [nice_nano_v2]
+requires: [pro_micro]
 features:
   - pointer

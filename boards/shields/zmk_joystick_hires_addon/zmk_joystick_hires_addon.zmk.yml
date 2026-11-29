@@ -3,6 +3,6 @@ id: zmk_joystick_hires_addon
 name: ZMK Joystick HiRes Add-on (Unibody / Split Central)
 type: shield
 url: https://github.com/FredForte/zmk-joystick
-requires: [nice_nano_v2]
+requires: [pro_micro]
 features:
   - pointer

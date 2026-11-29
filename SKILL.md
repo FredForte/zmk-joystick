@@ -42,7 +42,7 @@ python3 scripts/zmk_joystick.py inspect --target "$TARGET_DIR" --json
 *(Add `--offline` if running without network access.)*
 
 Check the JSON output carefully:
-- `zmk.west_yml.zmk_revision` & `zmk.workflow_ref`: If either is `main`, warn the user that ZMK `main` moved to Zephyr 4.1 HWMv2 (`nice_nano_v2` was renamed) and recommend `--pin-zmk v0.3`.
+- `zmk.west_yml.zmk_revision` & `zmk.workflow_ref`: Both **`v0.3`** (`nice_nano_v2`, Zephyr 3.5) and **`main`** (`nice_nano//zmk`, Zephyr 4.1 HWMv2) are hardware-verified. Ask the user which ZMK version they want if there is a mismatch, and pass `--zmk-version v0.3` or `--zmk-version main` so `config/west.yml`, `.github/workflows/build.yml`, and `build.yaml` stay aligned.
 - `topology.is_split`: If `true`, confirm with the user whether they are wiring 1 joystick on the **central** half (`--mode split-central`), 1 joystick on the **peripheral** half (`--mode split-peripheral`), or **2 joysticks (1 per half)** (`--mode split-dual`, plus `--second-role scroll|precision|cursor`).
 - `targets[*].available_adc_pins` & `colliding_adc_pins`:
   - Only 3 SAADC channels are broken out on `nice!nano v2`: **`AIN5` (`P0.29` / `029`)**, **`AIN7` (`P0.31` / `031`)**, and **`AIN0` (`P0.02` / `002`)**.
@@ -107,7 +107,8 @@ python3 scripts/zmk_joystick.py apply \
 | `--hires-deadzone`, `--hires-out-max`, `--hires-calib-cycle`, `--hires-curve` | `75`, `15`, `50`, `300` | Tuning flags for `--driver hires` (`--hires-curve`: `100`=linear, `200`=quadratic, `250`=blend, `300`=cubic) |
 | `--central-shield`, `--peripheral-shield` | auto | Explicit shield names from `build.yaml` |
 | `--scroll-layer` / `--scroll-divisor` | none / `128` | Optional layer-triggered scroll mode on primary listener |
-| `--pin-zmk` | none | Pin ZMK revision in `config/west.yml` and `.github/workflows/build.yml` (e.g. `v0.3`) |
+| `--zmk-version` | auto | Target ZMK version: `v0.3` (`nice_nano_v2`, Zephyr 3.5) or `main` (`nice_nano//zmk`, Zephyr 4.1). Updates `west.yml`, `build.yml`, and `build.yaml` board name. |
+| `--pin-zmk` | none | Alias for `--zmk-version` (backwards-compatible) |
 | `--dry-run`, `--force`, `--offline`, `--json` | off | Preview diffs, override conflict checks, skip GitHub fetch, emit JSON |
 
 *(Note: A single `nice!nano v2` only exposes 3 SAADC channels (`AIN0`, `AIN5`, `AIN7`), so wiring two 2-axis sticks to one board requires either a split keyboard with 1 stick per half or a board with 4+ ADC pins such as `xiao_ble` — planned once hardware-tested.)*
